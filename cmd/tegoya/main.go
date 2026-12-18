@@ -35,6 +35,8 @@ Usage:
 Commands:
   run       Run the agent and the Telegram bridge (the systemd service runs
             this). Settings come from the environment.
+  mcp       The agent's own tools (send a message or file, react); Claude
+            Code starts it, nobody else needs to.
   notify    Send MESSAGE to the bot's owner. With -topic, the message is skipped
             if one on the same topic went out within -every (default 1h).
   version   Print the version.
@@ -57,6 +59,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdNotify(args[1:], stdout, stderr)
 	case "run":
 		return cmdRun(args[1:], stderr)
+	case "mcp":
+		return cmdMCP(args[1:], stderr)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

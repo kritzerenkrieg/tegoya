@@ -2,7 +2,7 @@
 
 How the system is built. `DECISIONS.md` overrules this file wherever they disagree. Cite decision codes (`B2`) instead of restating the choice or its reason. Update this file at the end of every phase so it describes the system as built.
 
-**Status: Phase B built** (binary, settings, state, Telegram client, `notify`); the rest is planned. Parts marked *(open)* depend on rows still open (A28) or on the Claude-provider check that is on hold (A29). Section D is the parity list: what the old Bun/bash package does, frozen as reference (A16), and how tegoya covers it (A1). tegoya runs Claude Code headless (A5, A7), so the old package's terminal handling (tmux, screen reading, dialog answering) has no counterpart.
+**Status: Phases B and C built** (binary, settings, notify; agent runner, Telegram bridge, agent tools, health), running on the test VM with OpenRouter. Setup and login (Phase D), the installer (E) and the operator MCP server (F) are planned. Parts marked *(open)* wait for the Claude-provider check that is on hold (A29). Section D is the parity list: what the old Bun/bash package does, frozen as reference (A16), and how tegoya covers it (A1). tegoya runs Claude Code headless (A5, A7), so the old package's terminal handling (tmux, screen reading, dialog answering) has no counterpart.
 
 ```mermaid
 flowchart LR
@@ -10,10 +10,10 @@ flowchart LR
     TG <--> Daemon["tegoya daemon (A6)"]
     Daemon -->|stdin: owner messages| Claude["Claude Code<br/>headless stream-json (A5)"]
     Claude -->|stdout: events| Daemon
-    Claude <-->|MCP stdio| Tools["tegoya MCP tools<br/>react, files (A5, A21)"]
-    Tools --> TG
+    Claude <-->|MCP stdio| Tools["tegoya mcp<br/>send_message, send_file, react"]
+    Tools -->|control socket| Daemon
     Claude <--> Provider["Model provider<br/>Claude login, OpenRouter (A17)"]
-    Daemon --- State[("State: config, owner,<br/>keys, session id (A8)")]
+    Daemon --- State[("State: owner, provider,<br/>offset, alerts (B3)")]
     Operator["Operator's Claude Code"] -->|MCP stdio| OpMCP["Operator MCP server (A12)"]
     OpMCP -->|SSH| VPS["Agent VPS"]
 ```
@@ -48,13 +48,13 @@ An always-on Claude Code on a small VPS that the owner controls from Telegram. S
 
 | Component | Responsibility | Old package (reference) | tegoya |
 |---|---|---|---|
-| Telegram bridge | Poll Telegram, check the sender is the owner, pass messages to the agent, send its answers back, typing indicator, long-message splitting | official plugin (Bun) | daemon (A4, A21) |
-| Agent runner | Start Claude Code headless with the provider settings, write queued messages to stdin one turn at a time, read events, restart with a fresh conversation, `/new` | `run-claude.sh` in tmux | daemon (A5, A7, A30, A31) |
-| Event watcher | Turn Claude Code events into actions: answers, errors, provider limits, auth failures | screen watcher reading tmux | daemon (A5, A19) |
-| MCP tools | Telegram actions Claude Code may call during a turn: react, send files | part of the official plugin | `mcp` subcommand, started by Claude Code (A5, A21) |
+| Telegram bridge | Poll Telegram, check the sender is the owner, queue messages one turn at a time, save files to the inbox, send answers as Telegram HTML with a plain-text fallback, typing plus one status message, long-message splitting | official plugin (Bun) | **built:** `internal/bridge`, `internal/format` (A4, A21, A30, C5, C6) |
+| Agent runner | Start Claude Code headless with the provider settings, write messages to stdin, read events, restart with a fresh conversation (backoff on quick crashes), `/new` as `/clear` | `run-claude.sh` in tmux | **built:** `internal/agent` (A5, A7, A31, C2) |
+| Event watcher | Turn Claude Code events into actions: answers, errors, provider limits, auth failures | screen watcher reading tmux | **built:** `internal/events` + the bridge; a 401/403/402 retry stops the turn and pauses (C1). Claude usage limit and "paused until" catch-up: with the Claude provider (A19, A29) |
+| Agent tools | Telegram actions Claude Code may call during a turn: `send_message`, `send_file`, `react` | part of the official plugin | **built:** `tegoya mcp`, started by Claude Code; it holds no secrets and calls the daemon's control socket (`internal/control`), so the bot token never reaches the agent (A21) |
 | Setup and login | Claim the owner with a one-time key; take a provider API key from a message and delete that message; for the Claude provider, run `claude setup-token` with the owner and store the token | `login-bot.ts` (Bun) | daemon (A18, A24, A33) |
 | Token lifetime | Warn the owner before the Claude token ends (Claude provider only) | token refresh + expiry timers | daemon loop (A6, A33; details *(open)* until A29) |
-| Health | Restart a dead agent process; swap warning | `claude-health.sh` | daemon (A6) |
+| Health | Restart a dead agent process; swap warning | `claude-health.sh` | **built:** the runner restarts, the bridge alerts (`agent-restart`, every 10 min at most); `internal/health` warns at swap ≥ 75 %, hourly (A6) |
 | Notifier | Message the owner, with per-topic rate limits | `tg-notify.sh` | **built:** `internal/notify`, `tegoya notify` (A9, B3) |
 | Arm | Store the bot token and the hash of a one-time owner key | `arm-login.sh` | `arm` subcommand |
 | Installer | Base packages, swap, firewall, Claude Code, workspace, unit | `setup-vps.sh` | `install` subcommand (A11) |
@@ -70,7 +70,7 @@ Each flow is behavior of the old package and how tegoya covers it. Owner message
 
 **Owner message (the main loop)**
 1. Old: the plugin pushes the message into the interactive session; Claude answers through the plugin's reply tool.
-2. tegoya: the bridge gets the message, checks the sender, shows typing, writes it to Claude Code's stdin; when the `result` event arrives, sends the answer (split if long). Messages sent during a running turn wait in a queue and go in, in order, when it ends (A30). `/new` starts a fresh conversation (A31).
+2. tegoya (**built**): the bridge gets the message, checks the sender (owner only, private chat), saves any photo or file to the inbox and passes its path, shows typing and a status line per tool call (C6), writes it to Claude Code's stdin; when the `result` event arrives, sends the answer as Telegram HTML (C5), split if long. A `result` with `is_error` is reported as an error, whatever its `subtype`. Messages sent during a running turn wait in a queue and go in, in order, when it ends (A30). `/new` sends `/clear`: a fresh conversation, the agent's memory files stay (C2).
 
 **Re-login and key change**
 1. Old: `/login`, a missing login, an auth error on screen or a refused token refresh starts the login bot, which stops the agent while it runs.
@@ -78,11 +78,11 @@ Each flow is behavior of the old package and how tegoya covers it. Owner message
 
 **Provider limits** (A19)
 1. Old: the Claude usage-limit menu on screen; pick "Stop and wait", tell the owner the reset time, answer new messages with "paused until", catch up after the reset.
-2. tegoya: the same behavior, triggered by error events: Claude usage limit, OpenRouter 402 `billing_error`, 429 `rate_limit_error` (wait from `Retry-After` when given), 503 `overloaded_error`.
+2. tegoya: 401, 403 or 402 on the first `api_retry` event stop the turn, tell the owner and pause; a new key unpauses on the next message (**built**, C1). 429 and 5xx: Claude Code retries; the owner hears only if the turn fails (**built**). The Claude usage limit, with "paused until" notes and catch-up after the reset, comes with the Claude provider *(open, A29)*.
 
 **Keep-alive**
 1. Old: every 5 minutes, restart a missing tmux session, Claude process or Telegram poller; swap warning.
-2. tegoya: restart the Claude Code child when it exits, with a fresh conversation (A31); swap ≥ 75 % warns the owner at most hourly. The poller can't be taken over: tegoya is the only one polling.
+2. tegoya (**built**): the runner restarts Claude Code when it exits, with a fresh conversation (A31): at once after a run over 5 minutes, otherwise after a pause that doubles up to a minute. A crash mid-turn tells the owner to resend; one between turns alerts at most every 10 minutes. Swap ≥ 75 % warns at most hourly. systemd restarts tegoya itself. The poller can't be taken over: tegoya is the only one polling.
 
 **Token refresh and sign-in expiry** (Claude provider only)
 1. Old: a one-shot `claude -p` when the access token has under 4 minutes left; a daily warning before the sign-in ends.
@@ -98,16 +98,16 @@ Each flow is behavior of the old package and how tegoya covers it. Owner message
 
 ## E. Data
 
-Layout is new (A8). Settings: `/etc/tegoya/tegoya.env` (root, 0600), every key in `.env.example` (B3). State: `/var/lib/tegoya/` (root, 0700). **Built** rows are marked; the rest is planned.
+Layout is new (A8). Settings: `/etc/tegoya/tegoya.env` (root, 0600), every key in `.env.example` (B3); systemd passes them to the daemon as environment variables (C4). State: `/var/lib/tegoya/`, the home of the `tegoya` user (0700, C4); the agent works in `work/`, files from the owner go to `work/inbox/`. The control socket is `/run/tegoya/control.sock` (0600). **Built** rows are marked; the rest is planned.
 
 | Entity | Fields that matter | Lifetime |
 |---|---|---|
 | Bot token | `TELEGRAM_BOT_TOKEN` in the settings file (**built**) | until revoked |
 | Owner | numeric Telegram ID in `owner`, 0600 (**built**; written by hand until Phase D) | until re-armed |
 | One-time key hash | SHA-256 hex | deleted on first claim |
-| Provider settings | provider, model, API key (0600) | until changed by the owner |
+| Provider settings | `provider.json`: kind, API key, model, 0600 (**built**; written by hand until Phase D) | until changed by the owner |
 | Claude token | `setup-token` token, 0600, passed as `CLAUDE_CODE_OAUTH_TOKEN` (A33) | until it ends or the owner redoes it |
-| Session | current Claude Code session id, for logs and `/new` | until a restart or `/new` (A31) |
+| Telegram offset | `offset`: the next update to read (**built**) | always |
 | Alert state | `alerts/<topic>`, the file's modification time is the last alert (**built**); limit-until time later | until cleared |
 | Logs | systemd journal only (B5) | journal retention |
 
@@ -116,9 +116,9 @@ Layout is new (A8). Settings: `/etc/tegoya/tegoya.env` (root, 0600), every key i
 | Interface | Kind | Spec location |
 |---|---|---|
 | Owner commands | Telegram text: `/login <key>`, `/login`, `/new`, provider key, sign-in code | section D |
-| Claude Code headless | stream-json over stdin and stdout | A5 evidence; to write in Phase C |
-| tegoya MCP tools | MCP stdio, started by Claude Code | Phase C |
-| `tegoya` subcommands | CLI: `notify [-config FILE] [-topic NAME -every DURATION] MESSAGE`, `version`, `help` (**built**) | `cmd/tegoya/main.go` usage text |
+| Claude Code headless | stream-json over stdin and stdout | `testdata/streamjson/README.md`; `internal/events` |
+| Agent tools | MCP stdio (`tegoya mcp`) → HTTP over the control socket: `POST /send_message`, `/send_file`, `/react` | `internal/control`, `cmd/tegoya/mcp.go` |
+| `tegoya` subcommands | CLI: `run`, `mcp`, `notify [-config FILE] [-topic NAME -every DURATION] MESSAGE`, `version`, `help` (**built**) | `cmd/tegoya/main.go` usage text |
 | Operator MCP tools | MCP stdio | section D, A32 |
 
 ## G. Stack
@@ -130,7 +130,7 @@ Layout is new (A8). Settings: `/etc/tegoya/tegoya.env` (root, 0600), every key i
 | Session host | none: child process, no terminal | A7 |
 | Process model | one daemon | A6 |
 | Telegram | own Go code over the Bot API | A4 |
-| Libraries | stdlib-first, MCP Go SDK, x/crypto/ssh | A10 |
+| Libraries | stdlib-first, MCP Go SDK v1.4.0 (the last release on Go 1.24), x/crypto/ssh | A10 |
 | Packaging | static `tegoya` binaries, `install` subcommand | A11 |
 | Providers | Claude login; OpenRouter via base URL | A3, A17, A27 |
 
@@ -140,7 +140,7 @@ Layout is new (A8). Settings: `/etc/tegoya/tegoya.env` (root, 0600), every key i
 |---|---|---|
 | Parity | every flow in section D works on the test VM | Phase G checklist |
 | Memory | daemon under 30 MB RSS; Claude Code was about 150 MB headless in A27 | `ps` on the test VM |
-| Robustness | event parsing skips non-JSON lines (A27: a warning line comes first) | unit tests with recorded event logs |
+| Robustness | event parsing skips non-JSON lines and unknown events, since Claude Code updates itself (C3) | unit tests on `testdata/streamjson` |
 | Secrets | no tokens, keys, hosts or IDs in the repo | secret scan before each push (A23) |
 
 ## I. Constraints
@@ -154,12 +154,19 @@ Layout is new (A8). Settings: `/etc/tegoya/tegoya.env` (root, 0600), every key i
 ## J. Repository layout
 
 ```
-cmd/tegoya/          the tegoya command; built: notify, version; later: daemon, mcp, arm, install
-internal/config/     settings file parser; every key is listed in .env.example (B3)
-internal/state/      owner and alert state in the state directory (B3)
+cmd/tegoya/          the tegoya command: run, mcp, notify, version; later: arm, install
+internal/config/     settings from the file or the environment; every key is in .env.example (B3, C4)
+internal/state/      owner, provider, Telegram offset and alert state (B3)
 internal/telegram/   Bot API client over net/http, retries 429 (retry_after) and 5xx (A4, A10)
 internal/notify/     message the owner, per-topic rate limit (A9)
+internal/events/     Claude Code stream-json reader (A5)
+internal/agent/      runs and restarts Claude Code headless (A5, A31)
+internal/bridge/     the chat: owner check, queue, status, answers, pause on bad key (A30, C1, C5, C6)
+internal/format/     Markdown to Telegram HTML, splitting (C5)
+internal/control/    control socket for the agent tools (A21)
+internal/health/     swap warning (A6)
+testdata/streamjson/ recorded headless sessions (A5)
 .github/workflows/   CI: gofmt, vet, test, static builds, secret scan (B6)
 ```
 
-Planned: `cmd/opmcp/` (operator MCP server, Phase F), `internal/` packages for the agent runner, events, providers and auth, and `testdata/` with recorded stream-json event logs.
+Planned: `cmd/opmcp/` (operator MCP server, Phase F) and the setup and login code (Phase D).

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"github.com/kritzerenkrieg/tegoya/internal/agent"
 	"github.com/kritzerenkrieg/tegoya/internal/bridge"
 	"github.com/kritzerenkrieg/tegoya/internal/config"
+	"github.com/kritzerenkrieg/tegoya/internal/control"
 	"github.com/kritzerenkrieg/tegoya/internal/events"
 	"github.com/kritzerenkrieg/tegoya/internal/health"
 	"github.com/kritzerenkrieg/tegoya/internal/notify"
@@ -25,7 +27,7 @@ import (
 )
 
 // systemPrompt is appended to Claude Code's own system prompt.
-const systemPrompt = `You are running as an always-on agent on a Linux server, set up with tegoya. Your owner talks to you from Telegram: every user message comes from the owner. Your final text answer is sent back to the owner as a Telegram message, converted from Markdown, so keep answers short and readable on a phone. Files the owner sends are saved on this machine and you get their path. You have passwordless sudo on this machine: be careful with anything destructive or hard to undo, and ask the owner first when in doubt.`
+const systemPrompt = `You are running as an always-on agent on a Linux server, set up with tegoya. Your owner talks to you from Telegram: every user message comes from the owner. Your final text answer is sent back to the owner as a Telegram message, converted from Markdown, so keep answers short and readable on a phone. Files the owner sends are saved on this machine and you get their path. To send the owner a file or picture, message them before your final answer, or react to their message, use the tegoya tools (send_file, send_message, react); never read the bot token or call the Telegram API yourself. You have passwordless sudo on this machine: be careful with anything destructive or hard to undo, and ask the owner first when in doubt.`
 
 // alert gaps per topic (A9)
 var alertGap = map[string]time.Duration{
@@ -76,24 +78,39 @@ func cmdRun(args []string, stderr io.Writer) int {
 		}
 	}
 
+	self, err := os.Executable()
+	if err != nil {
+		log.Error("own path", "err", err)
+		return 1
+	}
+	sock := filepath.Join(cfg.RuntimeDir, "control.sock")
+	mcpConfig, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
+		"tegoya": map[string]any{"type": "stdio", "command": self, "args": []string{"mcp"},
+			"env": map[string]string{"TEGOYA_SOCKET": sock}},
+	}})
+	if err != nil {
+		return 1
+	}
+
 	var b *bridge.Bridge
 	run := agent.Config{
 		Bin:  bin,
 		Dir:  cfg.WorkDir,
-		Args: []string{"--append-system-prompt", systemPrompt},
+		Args: []string{"--append-system-prompt", systemPrompt, "--mcp-config", string(mcpConfig)},
 	}
-	r := agent.New(run, handlerFunc{func() *bridge.Bridge { return b }}, log)
+	r := agent.New(run, handlerFunc{b: func() *bridge.Bridge { return b }, log: log}, log)
 
 	// provider: loaded now, and again when a paused bridge sees a new key
 	var (
 		mu      sync.Mutex
 		loaded  time.Time
 		started bool
+		stopped = make(chan struct{})
 	)
 	startRunner := func() {
 		if !started {
 			started = true
-			go r.Run(ctx)
+			go func() { r.Run(ctx); close(stopped) }()
 		}
 	}
 	reload := func() bool {
@@ -125,18 +142,60 @@ func cmdRun(args []string, stderr io.Writer) int {
 		log.Warn("no provider yet", "err", err)
 		b.Pause("no provider key is set up yet.")
 	}
+	go func() {
+		err := control.Serve(ctx, sock, control.Handler(control.Actions{
+			SendMessage: func(ctx context.Context, md string) error {
+				return bridge.SendMarkdown(ctx, tg, owner, md, 0)
+			},
+			SendFile: func(ctx context.Context, path, caption string, photo bool) error {
+				_, err := tg.SendFile(ctx, owner, path, caption, photo)
+				return err
+			},
+			React: func(ctx context.Context, id int64, emoji string) error {
+				return tg.React(ctx, owner, id, emoji)
+			},
+			Current: b.Current,
+		}))
+		if err != nil {
+			log.Error("control socket", "err", err)
+		}
+	}()
 	go health.Loop(ctx, 5*time.Minute, alert)
 	alert("startup", fmt.Sprintf("✅ tegoya %s is running. Send a message to talk to the agent; /new starts a fresh conversation.", version))
 	log.Info("tegoya running", "version", version, "claude", bin, "work", cfg.WorkDir)
 	b.Run(ctx)
+	mu.Lock()
+	wasStarted := started
+	mu.Unlock()
+	if wasStarted { // let Claude Code finish stopping before systemd steps in
+		select {
+		case <-stopped:
+		case <-time.After(20 * time.Second):
+			log.Warn("the agent did not stop in time")
+		}
+	}
 	log.Info("tegoya stopped")
 	return 0
 }
 
 // handlerFunc forwards runner events to the bridge, which is made after the runner.
-type handlerFunc struct{ b func() *bridge.Bridge }
+type handlerFunc struct {
+	b   func() *bridge.Bridge
+	log *slog.Logger
+}
 
-func (h handlerFunc) Event(e events.Event)               { h.b().Event(e) }
+func (h handlerFunc) Event(e events.Event) {
+	if e.Kind == events.Init {
+		for _, m := range e.MCP {
+			level := slog.LevelInfo
+			if m.Status != "connected" {
+				level = slog.LevelWarn
+			}
+			h.log.Log(context.Background(), level, "mcp server", "name", m.Name, "status", m.Status)
+		}
+	}
+	h.b().Event(e)
+}
 func (h handlerFunc) Exited(err error, up time.Duration) { h.b().Exited(err, up) }
 
 func waitOwner(ctx context.Context, st state.Store, log *slog.Logger) (int64, error) {

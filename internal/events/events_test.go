@@ -107,3 +107,10 @@ func TestIgnoresJunk(t *testing.T) {
 		}
 	}
 }
+
+func TestInitMCPServers(t *testing.T) {
+	evs := Parse([]byte(`{"type":"system","subtype":"init","session_id":"s","model":"m","mcp_servers":[{"name":"tegoya","status":"connected"},{"name":"x","status":"failed"}]}`))
+	if len(evs) != 1 || len(evs[0].MCP) != 2 || evs[0].MCP[0].Name != "tegoya" || evs[0].MCP[1].Status != "failed" {
+		t.Fatalf("%+v", evs)
+	}
+}

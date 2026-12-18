@@ -22,12 +22,15 @@ type Config struct {
 	WorkDir string
 	// ClaudeBin is the Claude Code binary; empty means look in the usual places.
 	ClaudeBin string
+	// RuntimeDir holds the control socket for the agent's tools.
+	RuntimeDir string
 }
 
 // defaults for optional settings.
 var defaults = map[string]string{
-	"TEGOYA_STATE_DIR": "/var/lib/tegoya",
-	"TEGOYA_WORK_DIR":  "/var/lib/tegoya/work",
+	"TEGOYA_STATE_DIR":   "/var/lib/tegoya",
+	"TEGOYA_WORK_DIR":    "/var/lib/tegoya/work",
+	"TEGOYA_RUNTIME_DIR": "/run/tegoya",
 }
 
 // known lists every setting and whether it is required.
@@ -36,6 +39,7 @@ var known = map[string]bool{
 	"TEGOYA_STATE_DIR":   false,
 	"TEGOYA_WORK_DIR":    false,
 	"TEGOYA_CLAUDE_BIN":  false,
+	"TEGOYA_RUNTIME_DIR": false,
 }
 
 // Keys returns every setting name, sorted. `.env.example` must list each one.
@@ -91,6 +95,7 @@ func build(source string, values map[string]string) (*Config, error) {
 		StateDir:         get("TEGOYA_STATE_DIR"),
 		WorkDir:          get("TEGOYA_WORK_DIR"),
 		ClaudeBin:        get("TEGOYA_CLAUDE_BIN"),
+		RuntimeDir:       get("TEGOYA_RUNTIME_DIR"),
 	}, nil
 }
 

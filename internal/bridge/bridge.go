@@ -437,28 +437,41 @@ func (b *Bridge) setPaused(r string) {
 
 // answer sends the agent's Markdown answer, split and formatted (C5).
 func (b *Bridge) answer(ctx context.Context, md string, replyTo int64) {
-	parts := format.Split(md, format.Limit)
-	if len(parts) == 0 {
+	if strings.TrimSpace(md) == "" {
 		b.TG.SendText(ctx, b.Owner, "(The agent finished without a text answer.)", replyTo)
 		return
 	}
-	for i, p := range parts {
+	if err := SendMarkdown(ctx, b.TG, b.Owner, md, replyTo); err != nil {
+		b.Log.Warn("sending answer", "err", err)
+	}
+}
+
+// Sender is what SendMarkdown needs.
+type Sender interface {
+	SendHTML(ctx context.Context, chatID int64, text string, replyTo int64) (int64, error)
+	SendText(ctx context.Context, chatID int64, text string, replyTo int64) (int64, error)
+}
+
+// SendMarkdown sends Markdown as one or more Telegram HTML messages, the
+// first one as a reply to replyTo (if set). A part Telegram rejects as HTML
+// goes again as plain text (C5).
+func SendMarkdown(ctx context.Context, tg Sender, chatID int64, md string, replyTo int64) error {
+	var last error
+	for i, p := range format.Split(md, format.Limit) {
 		r := int64(0)
 		if i == 0 {
 			r = replyTo
 		}
-		if _, err := b.TG.SendHTML(ctx, b.Owner, format.HTML(p), r); err != nil {
-			var ae *telegram.APIError
-			if errors.As(err, &ae) && ae.Code == 400 { // Telegram rejected the HTML
-				b.Log.Info("HTML rejected, sending plain text", "err", err)
-				if _, err := b.TG.SendText(ctx, b.Owner, format.Plain(p), r); err != nil {
-					b.Log.Warn("sending answer", "err", err)
-				}
-				continue
-			}
-			b.Log.Warn("sending answer", "err", err)
+		_, err := tg.SendHTML(ctx, chatID, format.HTML(p), r)
+		var ae *telegram.APIError
+		if errors.As(err, &ae) && ae.Code == 400 { // Telegram rejected the HTML
+			_, err = tg.SendText(ctx, chatID, format.Plain(p), r)
+		}
+		if err != nil {
+			last = err
 		}
 	}
+	return last
 }
 
 // status is the one status message of a turn (C6).

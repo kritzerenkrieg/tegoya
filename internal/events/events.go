@@ -43,6 +43,14 @@ type Event struct {
 	ToolInput map[string]any
 	Retry     *RetryInfo
 	Result    *ResultInfo
+	// MCP lists the MCP servers and their status, on Init.
+	MCP []MCPServer
+}
+
+// MCPServer is one MCP server as Claude Code reports it at init.
+type MCPServer struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
 }
 
 // RetryInfo comes from a system/api_retry event.
@@ -65,11 +73,12 @@ type ResultInfo struct {
 }
 
 type raw struct {
-	Type      string `json:"type"`
-	Subtype   string `json:"subtype"`
-	SessionID string `json:"session_id"`
-	Model     string `json:"model"`
-	Message   *struct {
+	Type       string      `json:"type"`
+	Subtype    string      `json:"subtype"`
+	SessionID  string      `json:"session_id"`
+	Model      string      `json:"model"`
+	MCPServers []MCPServer `json:"mcp_servers"`
+	Message    *struct {
 		Content []struct {
 			Type  string         `json:"type"`
 			Text  string         `json:"text"`
@@ -95,7 +104,7 @@ func Parse(line []byte) []Event {
 	base := Event{Type: r.Type, Subtype: r.Subtype, SessionID: r.SessionID}
 	switch {
 	case r.Type == "system" && r.Subtype == "init":
-		base.Kind, base.Model = Init, r.Model
+		base.Kind, base.Model, base.MCP = Init, r.Model, r.MCPServers
 	case r.Type == "system" && r.Subtype == "api_retry":
 		ri := r.RetryInfo
 		base.Kind, base.Retry = Retry, &ri

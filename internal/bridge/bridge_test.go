@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -354,5 +355,27 @@ func TestPhotoPrompt(t *testing.T) {
 	e.waitFor(t, "answer", has("html", "nice"))
 	if want := "[The owner sent a photo, saved at /inbox/big.jpg]\nwhat is this?"; e.ag.got[0] != want {
 		t.Fatalf("prompt %q", e.ag.got[0])
+	}
+}
+
+// The recorded bad-key session (10 retries over about 3 minutes) pauses the
+// bridge at the first retry.
+func TestRecordedBadKey(t *testing.T) {
+	f, err := os.Open("../../testdata/streamjson/bad-key.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var recorded []events.Event
+	events.Read(f, func(e events.Event) bool { recorded = append(recorded, e); return true })
+	e := setup(t, func(string) []events.Event { return recorded })
+	start := time.Now()
+	e.send(owner, "say hi")
+	e.waitFor(t, "bad key note", has("text", "rejected the API key (401)"))
+	if e.ag.restarts != 1 {
+		t.Fatalf("restarts %d", e.ag.restarts)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("took %v; must not wait for the retries", d)
 	}
 }
