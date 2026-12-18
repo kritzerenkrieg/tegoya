@@ -16,6 +16,8 @@ import (
 
 	"github.com/kritzerenkrieg/tegoya/internal/events"
 	"github.com/kritzerenkrieg/tegoya/internal/format"
+	"github.com/kritzerenkrieg/tegoya/internal/openrouter"
+	"github.com/kritzerenkrieg/tegoya/internal/setup"
 	"github.com/kritzerenkrieg/tegoya/internal/telegram"
 )
 
@@ -36,7 +38,22 @@ type Agent interface {
 	New() error
 	Interrupt() error
 	Restart()
+	Running() bool
 	WaitReady(ctx context.Context) error
+}
+
+// Setup is the part of internal/setup the bridge uses.
+type Setup interface {
+	Armed() bool
+	Claim(sender int64, key string) (bool, error)
+	HasProvider() bool
+	SetKey(ctx context.Context, key string) (string, error)
+	Model() string
+	SetModel(ctx context.Context, id string) error
+	ClaudeEnabled() bool
+	StartClaude(ctx context.Context) (string, error)
+	PendingClaude() bool
+	FinishClaude(ctx context.Context, code string) error
 }
 
 // Store keeps the Telegram offset across restarts.
@@ -52,10 +69,12 @@ type Config struct {
 	Store    Store
 	Owner    int64
 	InboxDir string // where files the owner sends are saved
-	// Reload is called when a paused bridge gets a new message: it reports
-	// whether the provider changed since the pause (a new key), after
-	// restarting the agent with it.
-	Reload func() bool
+	// Reload loads the stored provider if it changed: changed says whether
+	// it did, restarted whether a running agent was restarted for it (a
+	// stopped one is started).
+	Reload func() (changed, restarted bool)
+	// Setup claims the owner and stores the provider (D1–D5).
+	Setup Setup
 	// Alert messages the owner about something outside a turn, rate-limited
 	// per topic (A9).
 	Alert func(topic, text string)
@@ -67,6 +86,9 @@ type Bridge struct {
 	Config
 	jobs chan job
 	evs  chan agentEvent
+
+	ownerMu sync.RWMutex
+	ownerID int64
 
 	mu       sync.Mutex
 	current  int64 // message being worked on, for the react tool
@@ -80,9 +102,11 @@ type Bridge struct {
 }
 
 type job struct {
-	msg    *telegram.Message
-	prompt string
-	isNew  bool
+	msg     *telegram.Message
+	prompt  string
+	isNew   bool
+	reload  bool // load a new provider or model, restart the agent with it
+	restart bool // restart the agent (a new owner): a fresh conversation
 }
 
 type agentEvent struct {
@@ -100,9 +124,9 @@ func New(c Config) *Bridge {
 		c.Alert = func(string, string) {}
 	}
 	if c.Reload == nil {
-		c.Reload = func() bool { return false }
+		c.Reload = func() (bool, bool) { return false, false }
 	}
-	return &Bridge{Config: c, jobs: make(chan job, 100), evs: make(chan agentEvent, 1000),
+	return &Bridge{Config: c, ownerID: c.Owner, jobs: make(chan job, 100), evs: make(chan agentEvent, 1000),
 		typingEvery: 4500 * time.Millisecond, statusEvery: 3 * time.Second, readyWait: 2 * time.Minute, abortWait: 10 * time.Second}
 }
 
@@ -116,6 +140,15 @@ func (b *Bridge) Event(e events.Event) {
 
 // Exited reports that the agent process ended.
 func (b *Bridge) Exited(err error, up time.Duration) { b.evs <- agentEvent{exited: true, err: err} }
+
+// OwnerID is the current owner, 0 before the bot is claimed.
+func (b *Bridge) OwnerID() int64 { return b.owner() }
+
+func (b *Bridge) owner() int64 {
+	b.ownerMu.RLock()
+	defer b.ownerMu.RUnlock()
+	return b.ownerID
+}
 
 // Pause holds every message with a note until Reload reports a new provider.
 func (b *Bridge) Pause(reason string) { b.setPaused(reason) }
@@ -160,17 +193,24 @@ func (b *Bridge) poll(ctx context.Context) {
 
 // handle checks the sender and queues the message.
 func (b *Bridge) handle(ctx context.Context, m *telegram.Message) {
-	if m.From == nil || m.From.ID != b.Owner || m.Chat.ID != b.Owner {
+	if m.From == nil {
+		return
+	}
+	owner := b.owner()
+	text := strings.TrimSpace(m.Text)
+	cmd, arg := command(text)
+	if m.From.ID != owner || m.Chat.ID != owner {
+		// someone else: only a claim in a private chat (D1, D2)
+		if cmd == "/login" && arg != "" && m.Chat.ID == m.From.ID && b.Setup != nil && b.Setup.Armed() {
+			b.claim(ctx, m, arg)
+			return
+		}
 		b.Log.Info("ignored a message from someone who is not the owner", "chat", m.Chat.ID)
 		return
 	}
-	cmd := strings.ToLower(strings.TrimSpace(m.Text))
-	if i := strings.IndexByte(cmd, '@'); strings.HasPrefix(cmd, "/") && i > 0 {
-		cmd = cmd[:i] // /new@botname
-	}
 	switch cmd {
 	case "/start", "/help":
-		b.TG.SendText(ctx, b.Owner, helpText, m.MessageID)
+		b.TG.SendText(ctx, owner, helpText, m.MessageID)
 		return
 	case "/abort", "/stop":
 		b.abort(ctx, m)
@@ -178,10 +218,44 @@ func (b *Bridge) handle(ctx context.Context, m *telegram.Message) {
 	case "/new":
 		b.enqueue(ctx, job{msg: m, isNew: true})
 		return
+	case "/login":
+		switch {
+		case arg == "":
+			msg := "Send your new OpenRouter API key (it starts with sk-or-). I delete the message as soon as I have read it."
+			if b.Setup != nil && b.Setup.ClaudeEnabled() {
+				msg += "\n\nOr send /login claude to use a Claude subscription instead."
+			}
+			b.TG.SendText(ctx, owner, msg, m.MessageID)
+		case strings.EqualFold(arg, "claude") && b.Setup != nil && b.Setup.ClaudeEnabled():
+			b.startClaude(ctx, m)
+		case setup.LooksLikeKey(arg):
+			b.takeKey(ctx, m, arg)
+		case b.Setup != nil && b.Setup.Armed():
+			b.claim(ctx, m, arg)
+		default:
+			b.TG.SendText(ctx, owner, "That is not an OpenRouter key (they start with sk-or-).", m.MessageID)
+		}
+		return
+	case "/model":
+		b.model(ctx, m, arg)
+		return
+	}
+	// a key is never passed to the agent, whatever the state (D4)
+	if setup.LooksLikeKey(text) {
+		b.takeKey(ctx, m, text)
+		return
+	}
+	if b.Setup != nil && b.Setup.PendingClaude() && cmd == "" {
+		b.finishClaude(ctx, m, text)
+		return
+	}
+	if b.Setup != nil && !b.Setup.HasProvider() {
+		b.TG.SendText(ctx, owner, "Send your OpenRouter API key first (it starts with sk-or-). I delete the message as soon as I have read it.", m.MessageID)
+		return
 	}
 	prompt, err := b.prompt(ctx, m)
 	if err != nil {
-		b.TG.SendText(ctx, b.Owner, "⚠️ "+err.Error(), m.MessageID)
+		b.TG.SendText(ctx, owner, "⚠️ "+err.Error(), m.MessageID)
 		return
 	}
 	if prompt == "" {
@@ -190,16 +264,137 @@ func (b *Bridge) handle(ctx context.Context, m *telegram.Message) {
 	b.enqueue(ctx, job{msg: m, prompt: prompt})
 }
 
+// command splits "/cmd@bot rest" into "/cmd" and "rest".
+func command(text string) (string, string) {
+	if !strings.HasPrefix(text, "/") {
+		return "", ""
+	}
+	cmd, arg, _ := strings.Cut(text, " ")
+	if i := strings.IndexByte(cmd, '@'); i > 0 {
+		cmd = cmd[:i]
+	}
+	return strings.ToLower(cmd), strings.TrimSpace(arg)
+}
+
+// deleteSecret deletes a message that holds a key (A24).
+func (b *Bridge) deleteSecret(ctx context.Context, m *telegram.Message) {
+	if err := b.TG.Delete(ctx, m.Chat.ID, m.MessageID); err != nil {
+		b.Log.Warn("could not delete a message with a key", "err", err)
+		b.TG.SendText(ctx, m.Chat.ID, "⚠️ I could not delete your message with the key. Please delete it yourself.", 0)
+	}
+}
+
+// claim tries a one-time key (D1, D2). A wrong key gets no answer.
+func (b *Bridge) claim(ctx context.Context, m *telegram.Message, key string) {
+	b.deleteSecret(ctx, m)
+	ok, err := b.Setup.Claim(m.From.ID, key)
+	if err != nil {
+		b.Log.Error("claim", "err", err)
+		return
+	}
+	if !ok {
+		b.Log.Info("wrong or expired claim key", "sender", m.From.ID)
+		return
+	}
+	old := b.owner()
+	b.ownerMu.Lock()
+	b.ownerID = m.From.ID
+	b.ownerMu.Unlock()
+	b.Log.Info("new owner", "id", m.From.ID)
+	if b.Setup.HasProvider() {
+		b.TG.SendText(ctx, m.From.ID, "✅ You are now the owner of this bot. The agent is ready: send it a message.", 0)
+		if old != 0 && old != m.From.ID {
+			b.enqueue(ctx, job{msg: m, restart: true}) // the old owner's conversation goes
+		}
+		return
+	}
+	b.TG.SendText(ctx, m.From.ID, "✅ You are now the owner of this bot.\n\nNext, send your OpenRouter API key (it starts with sk-or-; create one at openrouter.ai/keys). I delete the message as soon as I have read it.", 0)
+}
+
+// takeKey checks and stores a provider key (A18, D4, D5).
+func (b *Bridge) takeKey(ctx context.Context, m *telegram.Message, key string) {
+	b.deleteSecret(ctx, m)
+	if b.Setup == nil {
+		return
+	}
+	sum, err := b.Setup.SetKey(ctx, key)
+	switch {
+	case errors.Is(err, openrouter.ErrRejected):
+		b.TG.SendText(ctx, b.owner(), "⚠️ OpenRouter rejected that key. Nothing was changed; check it and send it again.", 0)
+		return
+	case err != nil:
+		b.TG.SendText(ctx, b.owner(), "⚠️ Could not check the key: "+err.Error()+". Nothing was changed; try again in a minute.", 0)
+		return
+	}
+	b.TG.SendText(ctx, b.owner(), "🔑 Key saved ("+sum+"). Starting the agent with it…", 0)
+	b.enqueue(ctx, job{msg: m, reload: true})
+}
+
+// startClaude runs `claude setup-token` and relays its link (A33, D6).
+func (b *Bridge) startClaude(ctx context.Context, m *telegram.Message) {
+	u, err := b.Setup.StartClaude(ctx)
+	if err != nil {
+		b.TG.SendText(ctx, b.owner(), "⚠️ Could not start the Claude login: "+err.Error(), m.MessageID)
+		return
+	}
+	b.TG.SendText(ctx, b.owner(), "Open this link, sign in with your Claude account, and send me the code it shows (within 10 minutes):\n\n"+u, m.MessageID)
+}
+
+// finishClaude passes the owner's code to setup-token.
+func (b *Bridge) finishClaude(ctx context.Context, m *telegram.Message, code string) {
+	b.deleteSecret(ctx, m)
+	if err := b.Setup.FinishClaude(ctx, code); err != nil {
+		b.TG.SendText(ctx, b.owner(), "⚠️ The Claude login failed: "+err.Error()+". Send /login claude to try again.", 0)
+		return
+	}
+	b.TG.SendText(ctx, b.owner(), "🔑 Signed in to Claude (the token lasts a year). Starting the agent with it…", 0)
+	b.enqueue(ctx, job{msg: m, reload: true})
+}
+
+// model shows or changes the model (D3).
+func (b *Bridge) model(ctx context.Context, m *telegram.Message, id string) {
+	owner := b.owner()
+	if b.Setup == nil || !b.Setup.HasProvider() {
+		b.TG.SendText(ctx, owner, "Send your OpenRouter API key first.", m.MessageID)
+		return
+	}
+	if id == "" {
+		cur := b.Setup.Model()
+		if cur == "" {
+			cur = "Claude Code's default"
+		}
+		b.TG.SendText(ctx, owner, "Model: "+cur+"\n\n/model <id> changes it (any OpenRouter model ID, e.g. anthropic/claude-sonnet-4.5); /model default goes back to Claude Code's default.", m.MessageID)
+		return
+	}
+	err := b.Setup.SetModel(ctx, id)
+	switch {
+	case errors.Is(err, setup.ErrUnknownModel):
+		b.TG.SendText(ctx, owner, "⚠️ OpenRouter has no model "+id+". See openrouter.ai/models for the IDs.", m.MessageID)
+		return
+	case err != nil:
+		b.TG.SendText(ctx, owner, "⚠️ Could not change the model: "+err.Error(), m.MessageID)
+		return
+	}
+	shown := id
+	if strings.EqualFold(id, "default") {
+		shown = "Claude Code's default"
+	}
+	b.TG.SendText(ctx, owner, "Model set to "+shown+". The agent restarts with a fresh conversation…", m.MessageID)
+	b.enqueue(ctx, job{msg: m, reload: true})
+}
+
 const helpText = `This chat talks to your agent. Send a message, a photo or a file and it works on it; messages sent while it is busy wait their turn.
 
 /new    start a fresh conversation (the agent keeps its memory files)
+/model  show or change the model
+/login  change the OpenRouter key
 /abort  stop what the agent is doing now and drop the messages waiting their turn`
 
 func (b *Bridge) enqueue(ctx context.Context, j job) {
 	select {
 	case b.jobs <- j:
 	default:
-		b.TG.SendText(ctx, b.Owner, "⚠️ Too many messages are waiting; this one was dropped. Send it again later.", j.msg.MessageID)
+		b.TG.SendText(ctx, b.owner(), "⚠️ Too many messages are waiting; this one was dropped. Send it again later.", j.msg.MessageID)
 	}
 }
 
@@ -292,25 +487,33 @@ func describeExit(err error) string {
 // turn sends one job to the agent and waits for its result.
 func (b *Bridge) turn(ctx context.Context, j job) {
 	msgID := j.msg.MessageID
-	if reason := b.pausedReason(); reason != "" {
-		b.mu.Lock()
-		b.restart = true // Reload restarts the agent with the new key
-		b.mu.Unlock()
-		if !b.Reload() {
+	switch {
+	case j.reload:
+		if b.reload(ctx) {
+			b.TG.SendText(ctx, b.owner(), "✅ The agent is ready.", 0)
+		}
+		return
+	case j.restart:
+		if b.Agent.Running() {
 			b.mu.Lock()
-			b.restart = false
+			b.restart = true
 			b.mu.Unlock()
-			b.TG.SendText(ctx, b.Owner, "⏸ The agent is paused: "+reason, msgID)
+			b.Agent.Restart()
+			b.waitExit(ctx)
+		}
+		return
+	}
+	if reason := b.pausedReason(); reason != "" {
+		if !b.reload(ctx) {
+			b.TG.SendText(ctx, b.owner(), "⏸ The agent is paused: "+reason, msgID)
 			return
 		}
-		b.setPaused("")
-		b.waitExit(ctx) // the old process must be gone before the message goes in
 	}
 	rctx, cancel := context.WithTimeout(ctx, b.readyWait)
 	err := b.Agent.WaitReady(rctx)
 	cancel()
 	if err != nil {
-		b.TG.SendText(ctx, b.Owner, "⚠️ The agent is not running right now; send your message again in a minute.", msgID)
+		b.TG.SendText(ctx, b.owner(), "⚠️ The agent is not running right now; send your message again in a minute.", msgID)
 		return
 	}
 	b.mu.Lock()
@@ -330,7 +533,7 @@ func (b *Bridge) turn(ctx context.Context, j job) {
 		err = b.Agent.Send(j.prompt)
 	}
 	if err != nil {
-		b.TG.SendText(ctx, b.Owner, "⚠️ Could not pass your message to the agent; send it again.", msgID)
+		b.TG.SendText(ctx, b.owner(), "⚠️ Could not pass your message to the agent; send it again.", msgID)
 		return
 	}
 
@@ -341,7 +544,7 @@ func (b *Bridge) turn(ctx context.Context, j job) {
 	flush := time.NewTicker(b.statusEvery)
 	defer flush.Stop()
 	if !j.isNew {
-		b.TG.Typing(ctx, b.Owner)
+		b.TG.Typing(ctx, b.owner())
 	}
 	for {
 		select {
@@ -349,7 +552,7 @@ func (b *Bridge) turn(ctx context.Context, j job) {
 			return
 		case <-typing.C:
 			if !j.isNew {
-				b.TG.Typing(ctx, b.Owner)
+				b.TG.Typing(ctx, b.owner())
 			}
 		case <-flush.C:
 			st.flush()
@@ -360,7 +563,7 @@ func (b *Bridge) turn(ctx context.Context, j job) {
 				b.restart = false
 				b.mu.Unlock()
 				if !asked {
-					b.TG.SendText(ctx, b.Owner, fmt.Sprintf("⚠️ The agent stopped while working on this (%s). It was started again with a fresh conversation; send your message again.", describeExit(ev.err)), msgID)
+					b.TG.SendText(ctx, b.owner(), fmt.Sprintf("⚠️ The agent stopped while working on this (%s). It was started again with a fresh conversation; send your message again.", describeExit(ev.err)), msgID)
 				}
 				return
 			}
@@ -375,7 +578,7 @@ func (b *Bridge) turn(ctx context.Context, j job) {
 					b.restart = true
 					b.mu.Unlock()
 					b.Agent.Restart()
-					b.TG.SendText(ctx, b.Owner, "⚠️ "+reason+" The agent is paused until a new key is set; then send your message again.", msgID)
+					b.TG.SendText(ctx, b.owner(), "⚠️ "+reason+" The agent is paused until a new key is set; then send your message again.", msgID)
 					b.waitExit(ctx)
 					return
 				}
@@ -384,15 +587,15 @@ func (b *Bridge) turn(ctx context.Context, j job) {
 				aborted := b.aborting
 				b.mu.Unlock()
 				if aborted {
-					b.TG.SendText(ctx, b.Owner, "🛑 Stopped.", msgID)
+					b.TG.SendText(ctx, b.owner(), "🛑 Stopped.", msgID)
 					return
 				}
 				if j.isNew {
-					b.TG.SendText(ctx, b.Owner, "🆕 Started a fresh conversation. The agent's memory files are kept.", msgID)
+					b.TG.SendText(ctx, b.owner(), "🆕 Started a fresh conversation. The agent's memory files are kept.", msgID)
 					return
 				}
 				if e.Result.IsError {
-					b.TG.SendText(ctx, b.Owner, "⚠️ The agent could not finish: "+truncate(e.Result.Text, 1000), msgID)
+					b.TG.SendText(ctx, b.owner(), "⚠️ The agent could not finish: "+truncate(e.Result.Text, 1000), msgID)
 					return
 				}
 				st.done()
@@ -438,10 +641,10 @@ func (b *Bridge) abort(ctx context.Context, m *telegram.Message) {
 	}
 	b.mu.Unlock()
 	if !running {
-		b.TG.SendText(ctx, b.Owner, "Nothing is running."+note, m.MessageID)
+		b.TG.SendText(ctx, b.owner(), "Nothing is running."+note, m.MessageID)
 		return
 	}
-	b.TG.SendText(ctx, b.Owner, "🛑 Stopping the current task…"+note, m.MessageID)
+	b.TG.SendText(ctx, b.owner(), "🛑 Stopping the current task…"+note, m.MessageID)
 	if err := b.Agent.Interrupt(); err != nil {
 		b.Log.Warn("interrupt", "err", err)
 	}
@@ -456,9 +659,31 @@ func (b *Bridge) abort(ctx context.Context, m *telegram.Message) {
 		if stuck {
 			b.Log.Warn("interrupt not answered, restarting the agent")
 			b.Agent.Restart()
-			b.TG.SendText(ctx, b.Owner, "🛑 The agent did not stop within 10 seconds, so it was restarted with a fresh conversation.", 0)
+			b.TG.SendText(ctx, b.owner(), "🛑 The agent did not stop within 10 seconds, so it was restarted with a fresh conversation.", 0)
 		}
 	}()
+}
+
+// reload loads a changed provider and, when the agent was running, waits for
+// the old process to go before anything else is sent (C1, D4).
+func (b *Bridge) reload(ctx context.Context) bool {
+	b.mu.Lock()
+	b.restart = true
+	b.mu.Unlock()
+	changed, restarted := b.Reload()
+	if !restarted {
+		b.mu.Lock()
+		b.restart = false
+		b.mu.Unlock()
+	}
+	if !changed {
+		return false
+	}
+	b.setPaused("")
+	if restarted {
+		b.waitExit(ctx)
+	}
+	return true
 }
 
 // waitExit swallows events until the restarted process has exited.
@@ -513,10 +738,10 @@ func (b *Bridge) setPaused(r string) {
 // answer sends the agent's Markdown answer, split and formatted (C5).
 func (b *Bridge) answer(ctx context.Context, md string, replyTo int64) {
 	if strings.TrimSpace(md) == "" {
-		b.TG.SendText(ctx, b.Owner, "(The agent finished without a text answer.)", replyTo)
+		b.TG.SendText(ctx, b.owner(), "(The agent finished without a text answer.)", replyTo)
 		return
 	}
-	if err := SendMarkdown(ctx, b.TG, b.Owner, md, replyTo); err != nil {
+	if err := SendMarkdown(ctx, b.TG, b.owner(), md, replyTo); err != nil {
 		b.Log.Warn("sending answer", "err", err)
 	}
 }
@@ -574,12 +799,12 @@ func (s *status) flush() {
 	}
 	t := s.pending
 	if s.id == 0 {
-		id, err := s.b.TG.SendText(s.ctx, s.b.Owner, t, 0)
+		id, err := s.b.TG.SendText(s.ctx, s.b.owner(), t, 0)
 		if err != nil {
 			return
 		}
 		s.id = id
-	} else if err := s.b.TG.EditText(s.ctx, s.b.Owner, s.id, t); err != nil {
+	} else if err := s.b.TG.EditText(s.ctx, s.b.owner(), s.id, t); err != nil {
 		return
 	}
 	s.shown = t
@@ -587,7 +812,7 @@ func (s *status) flush() {
 
 func (s *status) done() {
 	if s.id != 0 {
-		s.b.TG.Delete(s.ctx, s.b.Owner, s.id)
+		s.b.TG.Delete(s.ctx, s.b.owner(), s.id)
 		s.id = 0
 	}
 }

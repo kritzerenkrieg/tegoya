@@ -52,6 +52,20 @@ func TestProviderEnv(t *testing.T) {
 	}
 }
 
+func TestClaudeProviderEnv(t *testing.T) {
+	p := Provider{Kind: "claude", APIKey: "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz"}
+	if err := p.Valid(); err != nil {
+		t.Fatal(err)
+	}
+	env := strings.Join(p.Env([]string{"ANTHROPIC_BASE_URL=x", "PATH=/bin"}), "\n")
+	if !strings.Contains(env, "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-") || strings.Contains(env, "ANTHROPIC_BASE_URL") {
+		t.Fatalf("%s", env)
+	}
+	if (Provider{Kind: "claude", APIKey: "sk-or-v1-x"}).Valid() == nil {
+		t.Fatal("an OpenRouter key is not a Claude token")
+	}
+}
+
 func TestOffset(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
 	if s.Offset() != 0 {

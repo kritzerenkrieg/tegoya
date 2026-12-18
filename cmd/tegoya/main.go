@@ -29,12 +29,15 @@ your responsibility alone; nobody, the author included, guarantees it is safe.
 
 Usage:
   tegoya run
+  tegoya arm [-config FILE] [-replace-owner]
   tegoya notify [-config FILE] [-topic NAME -every DURATION] MESSAGE...
   tegoya version
 
 Commands:
   run       Run the agent and the Telegram bridge (the systemd service runs
             this). Settings come from the environment.
+  arm       Print a one-time key (valid 24 h) the owner claims the bot with:
+            /login <key>. Needs -replace-owner to hand an owned bot over.
   mcp       The agent's own tools (send a message or file, react); Claude
             Code starts it, nobody else needs to.
   notify    Send MESSAGE to the bot's owner. With -topic, the message is skipped
@@ -61,6 +64,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdRun(args[1:], stderr)
 	case "mcp":
 		return cmdMCP(args[1:], stderr)
+	case "arm":
+		return cmdArm(args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

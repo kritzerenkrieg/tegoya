@@ -24,6 +24,8 @@ type Config struct {
 	ClaudeBin string
 	// RuntimeDir holds the control socket for the agent's tools.
 	RuntimeDir string
+	// ClaudeLogin shows the Claude-subscription login to the owner (D6).
+	ClaudeLogin bool
 }
 
 // defaults for optional settings.
@@ -35,11 +37,12 @@ var defaults = map[string]string{
 
 // known lists every setting and whether it is required.
 var known = map[string]bool{
-	"TELEGRAM_BOT_TOKEN": true,
-	"TEGOYA_STATE_DIR":   false,
-	"TEGOYA_WORK_DIR":    false,
-	"TEGOYA_CLAUDE_BIN":  false,
-	"TEGOYA_RUNTIME_DIR": false,
+	"TELEGRAM_BOT_TOKEN":  true,
+	"TEGOYA_STATE_DIR":    false,
+	"TEGOYA_WORK_DIR":     false,
+	"TEGOYA_CLAUDE_BIN":   false,
+	"TEGOYA_RUNTIME_DIR":  false,
+	"TEGOYA_CLAUDE_LOGIN": false,
 }
 
 // Keys returns every setting name, sorted. `.env.example` must list each one.
@@ -96,6 +99,7 @@ func build(source string, values map[string]string) (*Config, error) {
 		WorkDir:          get("TEGOYA_WORK_DIR"),
 		ClaudeBin:        get("TEGOYA_CLAUDE_BIN"),
 		RuntimeDir:       get("TEGOYA_RUNTIME_DIR"),
+		ClaudeLogin:      get("TEGOYA_CLAUDE_LOGIN") == "1",
 	}, nil
 }
 

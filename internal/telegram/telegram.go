@@ -371,3 +371,17 @@ func (c *Client) Download(ctx context.Context, fileID, dir, name string) (string
 	}
 	return path, out.Close()
 }
+
+// Me is the bot's own account.
+type Me struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+	Name     string `json:"first_name"`
+}
+
+// GetMe checks the token and returns the bot's account.
+func (c *Client) GetMe(ctx context.Context) (Me, error) {
+	var m Me
+	err := c.Call(ctx, "getMe", map[string]any{}, &m)
+	return m, err
+}

@@ -17,11 +17,14 @@ import (
 
 	"github.com/kritzerenkrieg/tegoya/internal/agent"
 	"github.com/kritzerenkrieg/tegoya/internal/bridge"
+	"github.com/kritzerenkrieg/tegoya/internal/claudelogin"
 	"github.com/kritzerenkrieg/tegoya/internal/config"
 	"github.com/kritzerenkrieg/tegoya/internal/control"
 	"github.com/kritzerenkrieg/tegoya/internal/events"
 	"github.com/kritzerenkrieg/tegoya/internal/health"
 	"github.com/kritzerenkrieg/tegoya/internal/notify"
+	"github.com/kritzerenkrieg/tegoya/internal/openrouter"
+	"github.com/kritzerenkrieg/tegoya/internal/setup"
 	"github.com/kritzerenkrieg/tegoya/internal/state"
 	"github.com/kritzerenkrieg/tegoya/internal/telegram"
 )
@@ -52,10 +55,15 @@ func cmdRun(args []string, stderr io.Writer) int {
 
 	st := state.Store{Dir: cfg.StateDir}
 	tg := &telegram.Client{Token: cfg.TelegramBotToken}
-	owner, err := waitOwner(ctx, st, log)
-	if err != nil {
-		return 0 // stopped while waiting
+	owner, err := st.Owner()
+	if err != nil && !errors.Is(err, state.ErrNoOwner) {
+		log.Error("owner", "err", err)
+		return 1
 	}
+	if owner == 0 {
+		log.Warn("no owner yet: run `sudo tegoya arm` and send the bot /login <key>")
+	}
+	su := &setup.Setup{State: st, OR: &openrouter.Client{}, ClaudeLogin: cfg.ClaudeLogin}
 	bin, err := claudeBin(cfg.ClaudeBin)
 	if err != nil {
 		log.Error("Claude Code", "err", err)
@@ -113,46 +121,49 @@ func cmdRun(args []string, stderr io.Writer) int {
 			go func() { r.Run(ctx); close(stopped) }()
 		}
 	}
-	reload := func() bool {
+	reload := func() (changed, restarted bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		pr, mod, err := st.Provider()
 		if err != nil || !mod.After(loaded) {
-			return false
+			return false, false
 		}
 		loaded = mod
 		r.SetEnv(pr.Env(os.Environ()))
 		if started {
+			restarted = r.Running()
 			r.Restart()
-		} else {
-			startRunner()
+			return true, restarted
 		}
-		return true
+		startRunner()
+		return true, false
 	}
 
+	su.ClaudeStart = func(ctx context.Context) (setup.ClaudeSession, error) {
+		return claudelogin.Start(context.Background(), bin, state.CleanEnv(os.Environ()), cfg.WorkDir)
+	}
 	b = bridge.New(bridge.Config{
 		TG: tg, Agent: r, Store: st, Owner: owner, InboxDir: inbox,
-		Reload: reload, Alert: alert, Log: log,
+		Reload: reload, Alert: alert, Log: log, Setup: su,
 	})
 	if pr, mod, err := st.Provider(); err == nil {
 		loaded = mod
 		r.SetEnv(pr.Env(os.Environ()))
 		startRunner()
 	} else {
-		log.Warn("no provider yet", "err", err)
-		b.Pause("no provider key is set up yet.")
+		log.Warn("no provider yet: the owner sends an OpenRouter key", "err", err)
 	}
 	go func() {
 		err := control.Serve(ctx, sock, control.Handler(control.Actions{
 			SendMessage: func(ctx context.Context, md string) error {
-				return bridge.SendMarkdown(ctx, tg, owner, md, 0)
+				return bridge.SendMarkdown(ctx, tg, b.OwnerID(), md, 0)
 			},
 			SendFile: func(ctx context.Context, path, caption string, photo bool) error {
-				_, err := tg.SendFile(ctx, owner, path, caption, photo)
+				_, err := tg.SendFile(ctx, b.OwnerID(), path, caption, photo)
 				return err
 			},
 			React: func(ctx context.Context, id int64, emoji string) error {
-				return tg.React(ctx, owner, id, emoji)
+				return tg.React(ctx, b.OwnerID(), id, emoji)
 			},
 			Current: b.Current,
 		}))
@@ -161,7 +172,13 @@ func cmdRun(args []string, stderr io.Writer) int {
 		}
 	}()
 	go health.Loop(ctx, 5*time.Minute, alert)
-	alert("startup", fmt.Sprintf("✅ tegoya %s is running. Send a message to talk to the agent; /new starts a fresh conversation.", version))
+	switch {
+	case owner == 0:
+	case su.HasProvider():
+		alert("startup", fmt.Sprintf("✅ tegoya %s is running. Send a message to talk to the agent; /help lists the commands.", version))
+	default:
+		alert("startup", fmt.Sprintf("✅ tegoya %s is running. Send your OpenRouter API key (it starts with sk-or-) to start the agent.", version))
+	}
 	log.Info("tegoya running", "version", version, "claude", bin, "work", cfg.WorkDir)
 	b.Run(ctx)
 	mu.Lock()
@@ -197,25 +214,6 @@ func (h handlerFunc) Event(e events.Event) {
 	h.b().Event(e)
 }
 func (h handlerFunc) Exited(err error, up time.Duration) { h.b().Exited(err, up) }
-
-func waitOwner(ctx context.Context, st state.Store, log *slog.Logger) (int64, error) {
-	for {
-		id, err := st.Owner()
-		if err == nil {
-			return id, nil
-		}
-		if !errors.Is(err, state.ErrNoOwner) {
-			log.Error("owner", "err", err)
-		} else {
-			log.Warn("waiting for an owner: claim the bot first")
-		}
-		select {
-		case <-ctx.Done():
-			return 0, ctx.Err()
-		case <-time.After(30 * time.Second):
-		}
-	}
-}
 
 func claudeBin(setting string) (string, error) {
 	if setting != "" {

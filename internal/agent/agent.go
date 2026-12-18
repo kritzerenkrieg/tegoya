@@ -129,6 +129,13 @@ func (r *Runner) Restart() {
 	}
 }
 
+// Running reports whether a Claude Code process is up.
+func (r *Runner) Running() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cmd != nil
+}
+
 // WaitReady blocks until a process is running or ctx ends.
 func (r *Runner) WaitReady(ctx context.Context) error {
 	r.mu.Lock()

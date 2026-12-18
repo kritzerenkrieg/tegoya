@@ -13,8 +13,8 @@ import (
 // ErrNoProvider means no provider key has been set up yet.
 var ErrNoProvider = errors.New("no provider set up yet")
 
-// Provider is how the agent reaches a model (A17, A18). Kind "openrouter"
-// is the only one built so far; "claude" waits for A29.
+// Provider is how the agent reaches a model (A17, A18): kind "openrouter"
+// with an API key, or "claude" with a setup-token token in APIKey (A33).
 type Provider struct {
 	Kind   string `json:"kind"`
 	APIKey string `json:"api_key"`
@@ -73,14 +73,19 @@ func (pr Provider) Valid() error {
 			return errors.New("provider: the model ID has spaces")
 		}
 		return nil
+	case "claude":
+		if !strings.HasPrefix(pr.APIKey, "sk-ant-oat") || strings.ContainsAny(pr.APIKey, " \t\r\n") {
+			return errors.New("provider: not a Claude setup-token token")
+		}
+		return nil
 	default:
 		return fmt.Errorf("provider: unknown kind %q", pr.Kind)
 	}
 }
 
-// Env returns base with the variables Claude Code needs for this provider
-// (A17, A27). Any variable from base that would change the provider is dropped.
-func (pr Provider) Env(base []string) []string {
+// CleanEnv returns base without any variable that would change how Claude
+// Code reaches a model, and without the bot token.
+func CleanEnv(base []string) []string {
 	drop := map[string]bool{
 		"ANTHROPIC_BASE_URL": true, "ANTHROPIC_AUTH_TOKEN": true, "ANTHROPIC_API_KEY": true,
 		"ANTHROPIC_MODEL": true, "ANTHROPIC_DEFAULT_SONNET_MODEL": true, "ANTHROPIC_DEFAULT_OPUS_MODEL": true,
@@ -93,6 +98,16 @@ func (pr Provider) Env(base []string) []string {
 		if !drop[k] {
 			env = append(env, kv)
 		}
+	}
+	return env
+}
+
+// Env returns base with the variables Claude Code needs for this provider
+// (A17, A27, A33).
+func (pr Provider) Env(base []string) []string {
+	env := CleanEnv(base)
+	if pr.Kind == "claude" { // the subscription, through the long-lived token (A33)
+		return append(env, "CLAUDE_CODE_OAUTH_TOKEN="+pr.APIKey) // gitleaks:allow (the stored token, not a literal)
 	}
 	env = append(env,
 		"ANTHROPIC_BASE_URL="+openRouterBaseURL,
