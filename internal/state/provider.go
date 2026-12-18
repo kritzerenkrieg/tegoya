@@ -96,7 +96,7 @@ func (pr Provider) Env(base []string) []string {
 	}
 	env = append(env,
 		"ANTHROPIC_BASE_URL="+openRouterBaseURL,
-		"ANTHROPIC_AUTH_TOKEN="+pr.APIKey,
+		"ANTHROPIC_AUTH_TOKEN="+pr.APIKey, // gitleaks:allow (the stored key, not a literal)
 		"ANTHROPIC_API_KEY=",
 	)
 	if pr.Model != "" {
