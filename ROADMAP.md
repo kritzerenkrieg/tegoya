@@ -55,18 +55,16 @@ flowchart LR
 ## Phase C: Agent runner, bridge and events
 
 **Goal:** the owner chats with the agent through Telegram, and it stays up without anyone at a terminal.
-**Exit:** on the test VM with OpenRouter, the owner sends a message and gets the agent's answer, a killed agent comes back, and a bad key or limit error reaches the owner as a message.
+**Exit:** on the test VM with OpenRouter, the owner sends a message and gets the agent's answer, a killed agent comes back, and a bad key or limit error reaches the owner as a message. **Met 2026-12-18:** the owner chatted, sent photos, got reactions, files and `/abort` working; a killed agent came back in 2 s with one alert; the bad key is covered by replaying the recorded session (`TestRecordedBadKey`). The Claude usage limit and token lifetime moved to Phase D, since they wait for A29.
 
 - [x] Triage C1–C6 (C1–C6). Done when: C1–C6 are Decided.
 - [x] Event reader: parse stream-json lines, skip non-JSON lines, typed events (A5). Done when: tests on `testdata/streamjson/` pass.
 - [x] Agent runner: start Claude Code headless with the provider settings, write messages, restart on exit with a fresh conversation, `/new` as `/clear` (A5, A7, A17, A31, C2, C4). Done when: killing Claude Code on the test VM brings it back with a fresh conversation, and `/new` starts one too.
 - [x] Telegram bridge: owner check, typing indicator, status message (C6), message in, answer out in Telegram HTML with plain-text fallback (C5), long-message splitting, queue for messages sent during a turn (A4, A21, A30, C5, C6). Done when: tests against a fake Bot API pass, and on the test VM a message gets an answer.
-- [ ] Agent tools (`tegoya mcp` + control socket): send message, send file, react (A5, A10, A21). Done when: on the test VM the agent reacts to a message and sends a file when asked.
+- [x] Agent tools (`tegoya mcp` + control socket): send message, send file, react (A5, A10, A21). Done when: on the test VM the agent reacts to a message and sends a file when asked.
 - [x] Error handling: 401/403/402 on the first retry stop the turn, tell the owner and pause; a new key unpauses; 429 and 5xx only if the turn fails (A19, C1). Done when: tests replay the recorded bad-key session and assert the owner message and the pause.
-- [ ] `/abort` and `NO_REPLY` (C7, C8). Done when: tests cover abort mid-turn (queue dropped, conversation kept), abort with no answer within 10 s (restart), abort while idle, and a `NO_REPLY` turn sending nothing; on the test VM `/abort` stops a long command.
-- [ ] Claude usage limit: "paused until" notes and catch-up after the reset (A19, A29). Done when: tests replay a recorded usage-limit session. Waits for A29 (Claude-provider testing on hold).
+- [x] `/abort` and `NO_REPLY` (C7, C8). Done when: tests cover abort mid-turn (queue dropped, conversation kept), abort with no answer within 10 s (restart), abort while idle, and a `NO_REPLY` turn sending nothing; on the test VM `/abort` stops a long command.
 - [x] Health loop: restart a dead agent, swap warning (A6). Done when: tests cover each trigger; on the test VM killing the agent gives one restart and one alert.
-- [ ] Claude token lifetime warning, Claude provider only (A6, A29, A33). Done when: tests with a fake token cover "far from the end", "close to the end" and "ended".
 - [x] Update `ARCHITECTURE.md` to match what was built (C codes). Done when: sections C and D match the code, and C codes are cited.
 
 ## Phase D: Setup and login
@@ -74,6 +72,8 @@ flowchart LR
 **Goal:** a new owner can claim the bot and set up a provider from Telegram alone.
 **Exit:** on the test VM, arm → `/login <key>` → OpenRouter key sent as a message → agent ready, end to end. The Claude path is tested against fakes only while A29 is on hold.
 
+- [ ] Claude usage limit: "paused until" notes and catch-up after the reset (A19, A29). Done when: tests replay a recorded usage-limit session. Waits for A29 (Claude-provider testing on hold).
+- [ ] Claude token lifetime warning, Claude provider only (A6, A29, A33). Done when: tests with a fake token cover "far from the end", "close to the end" and "ended".
 - [ ] `arm` subcommand (A8). Done when: the stored hash matches the key and the key itself is never written.
 - [ ] Owner claim with constant-time compare and rate limit (A8). Done when: tests cover right key, wrong key, rate limit and the one-time deletion.
 - [ ] Provider key from a message: store 0600, delete the message, confirm without showing the key (A18, A24). Done when: tests cover a valid key, an invalid key (checked against the provider) and the deletion, and the exit check passes with OpenRouter.
