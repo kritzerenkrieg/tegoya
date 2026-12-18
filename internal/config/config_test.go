@@ -77,3 +77,17 @@ func TestEnvExampleListsEverySetting(t *testing.T) {
 		t.Errorf(".env.example lists %s, which the code doesn't read", k)
 	}
 }
+
+func TestFromEnv(t *testing.T) {
+	env := map[string]string{"TELEGRAM_BOT_TOKEN": "t", "TEGOYA_WORK_DIR": "/w", "UNRELATED": "x"}
+	c, err := FromEnv(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TelegramBotToken != "t" || c.WorkDir != "/w" || c.StateDir != "/var/lib/tegoya" || c.ClaudeBin != "" {
+		t.Fatalf("%+v", c)
+	}
+	if _, err := FromEnv(func(string) string { return "" }); err == nil {
+		t.Fatal("missing token must fail")
+	}
+}

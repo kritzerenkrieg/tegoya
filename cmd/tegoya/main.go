@@ -28,10 +28,13 @@ WARNING: the agent has full root access to this machine. Containing it is
 your responsibility alone; nobody, the author included, guarantees it is safe.
 
 Usage:
+  tegoya run
   tegoya notify [-config FILE] [-topic NAME -every DURATION] MESSAGE...
   tegoya version
 
 Commands:
+  run       Run the agent and the Telegram bridge (the systemd service runs
+            this). Settings come from the environment.
   notify    Send MESSAGE to the bot's owner. With -topic, the message is skipped
             if one on the same topic went out within -every (default 1h).
   version   Print the version.
@@ -52,6 +55,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "notify":
 		return cmdNotify(args[1:], stdout, stderr)
+	case "run":
+		return cmdRun(args[1:], stderr)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

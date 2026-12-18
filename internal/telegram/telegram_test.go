@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -109,5 +112,62 @@ func TestGetUpdates(t *testing.T) {
 	}
 	if f.calls[0]["offset"] != float64(5) || f.calls[0]["timeout"] != float64(50) {
 		t.Fatalf("call %v", f.calls[0])
+	}
+}
+
+func TestSendFileMultipart(t *testing.T) {
+	var got struct{ chat, caption, name, body, path string }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.path = r.URL.Path
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Fatal(err)
+		}
+		got.chat, got.caption = r.FormValue("chat_id"), r.FormValue("caption")
+		f, h, err := r.FormFile("document")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(f)
+		got.name, got.body = h.Filename, string(b)
+		w.Write([]byte(`{"ok":true,"result":{"message_id":9}}`))
+	}))
+	defer srv.Close()
+	p := filepath.Join(t.TempDir(), "report.txt")
+	os.WriteFile(p, []byte("hello file"), 0o600)
+	c := &Client{Token: "T", BaseURL: srv.URL}
+	id, err := c.SendFile(context.Background(), 42, p, "here", false)
+	if err != nil || id != 9 {
+		t.Fatalf("id=%d err=%v", id, err)
+	}
+	if got.path != "/botT/sendDocument" || got.chat != "42" || got.caption != "here" || got.name != "report.txt" || got.body != "hello file" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestDownload(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/botT/getFile":
+			w.Write([]byte(`{"ok":true,"result":{"file_path":"photos/file_1.jpg"}}`))
+		case "/file/botT/photos/file_1.jpg":
+			w.Write([]byte("JPEGDATA"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	c := &Client{Token: "T", BaseURL: srv.URL}
+	p1, err := c.Download(context.Background(), "F", dir, "")
+	if err != nil || filepath.Base(p1) != "file_1.jpg" {
+		t.Fatalf("p=%s err=%v", p1, err)
+	}
+	// a name that tries to leave dir stays inside it, and nothing is overwritten
+	p2, err := c.Download(context.Background(), "F", dir, "../../etc/file_1.jpg")
+	if err != nil || filepath.Dir(p2) != dir || p2 == p1 {
+		t.Fatalf("p=%s err=%v", p2, err)
+	}
+	if b, _ := os.ReadFile(p2); string(b) != "JPEGDATA" {
+		t.Fatal("content")
 	}
 }

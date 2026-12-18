@@ -18,17 +18,24 @@ type Config struct {
 	TelegramBotToken string
 	// StateDir holds the owner, keys and alert state (B3).
 	StateDir string
+	// WorkDir is where the agent works (C4).
+	WorkDir string
+	// ClaudeBin is the Claude Code binary; empty means look in the usual places.
+	ClaudeBin string
 }
 
 // defaults for optional settings.
 var defaults = map[string]string{
 	"TEGOYA_STATE_DIR": "/var/lib/tegoya",
+	"TEGOYA_WORK_DIR":  "/var/lib/tegoya/work",
 }
 
 // known lists every setting and whether it is required.
 var known = map[string]bool{
 	"TELEGRAM_BOT_TOKEN": true,
 	"TEGOYA_STATE_DIR":   false,
+	"TEGOYA_WORK_DIR":    false,
+	"TEGOYA_CLAUDE_BIN":  false,
 }
 
 // Keys returns every setting name, sorted. `.env.example` must list each one.
@@ -52,9 +59,25 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return build(path, values)
+}
+
+// FromEnv reads the settings from the environment, as systemd passes them
+// from the settings file (C4). Only known keys are read.
+func FromEnv(getenv func(string) string) (*Config, error) {
+	values := map[string]string{}
+	for k := range known {
+		if v := strings.TrimSpace(getenv(k)); v != "" {
+			values[k] = v
+		}
+	}
+	return build("environment", values)
+}
+
+func build(source string, values map[string]string) (*Config, error) {
 	for k, required := range known {
 		if required && values[k] == "" {
-			return nil, fmt.Errorf("%s: %s is required", path, k)
+			return nil, fmt.Errorf("%s: %s is required", source, k)
 		}
 	}
 	get := func(k string) string {
@@ -66,6 +89,8 @@ func Load(path string) (*Config, error) {
 	return &Config{
 		TelegramBotToken: get("TELEGRAM_BOT_TOKEN"),
 		StateDir:         get("TEGOYA_STATE_DIR"),
+		WorkDir:          get("TEGOYA_WORK_DIR"),
+		ClaudeBin:        get("TEGOYA_CLAUDE_BIN"),
 	}, nil
 }
 

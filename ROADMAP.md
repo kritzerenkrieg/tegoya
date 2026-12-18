@@ -57,12 +57,12 @@ flowchart LR
 **Goal:** the owner chats with the agent through Telegram, and it stays up without anyone at a terminal.
 **Exit:** on the test VM with OpenRouter, the owner sends a message and gets the agent's answer, a killed agent comes back, and a bad key or limit error reaches the owner as a message.
 
-- [ ] Triage C1–C6 (C1–C6). Done when: C1–C6 are Decided.
+- [x] Triage C1–C6 (C1–C6). Done when: C1–C6 are Decided.
 - [ ] Event reader: parse stream-json lines, skip non-JSON lines, typed events (A5). Done when: tests on `testdata/streamjson/` pass.
-- [ ] Agent runner: start Claude Code headless with the provider settings, write messages, restart on exit with a fresh conversation, `/new` (A5, A7, A17, A31). Done when: killing Claude Code on the test VM brings it back with a fresh conversation, and `/new` starts one too.
-- [ ] Telegram bridge: owner check, typing indicator, message in, answer out, long-message splitting, queue for messages sent during a turn (A4, A21, A30). Done when: tests against a fake Bot API pass, and on the test VM a message gets an answer.
+- [ ] Agent runner: start Claude Code headless with the provider settings, write messages, restart on exit with a fresh conversation, `/new` as `/clear` (A5, A7, A17, A31, C2, C4). Done when: killing Claude Code on the test VM brings it back with a fresh conversation, and `/new` starts one too.
+- [ ] Telegram bridge: owner check, typing indicator, status message (C6), message in, answer out in Telegram HTML with plain-text fallback (C5), long-message splitting, queue for messages sent during a turn (A4, A21, A30, C5, C6). Done when: tests against a fake Bot API pass, and on the test VM a message gets an answer.
 - [ ] MCP tools for Claude Code: react, send files (A5, A10, A21). Done when: on the test VM the agent reacts to a message and sends a file when asked.
-- [ ] Error and limit handling: auth failure, 402, 429 with `Retry-After`, 503, Claude usage limit; "paused until" notes and catch-up (A19). Done when: tests replay each error from recorded events and assert the owner messages and the pause.
+- [ ] Error and limit handling: 401/403/402 on the first retry stop the turn and tell the owner; 429 and 5xx only if the turn fails; Claude usage limit; "paused until" notes and catch-up (A19, C1). Done when: tests replay each error from recorded events and assert the owner messages and the pause.
 - [ ] Health loop: restart a dead agent, swap warning (A6). Done when: tests cover each trigger; on the test VM killing the agent gives one restart and one alert.
 - [ ] Claude token lifetime warning, Claude provider only (A6, A29, A33). Done when: tests with a fake token cover "far from the end", "close to the end" and "ended".
 - [ ] Update `ARCHITECTURE.md` to match what was built (C codes). Done when: sections C and D match the code, and C codes are cited.

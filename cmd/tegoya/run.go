@@ -1,0 +1,176 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/kritzerenkrieg/tegoya/internal/agent"
+	"github.com/kritzerenkrieg/tegoya/internal/bridge"
+	"github.com/kritzerenkrieg/tegoya/internal/config"
+	"github.com/kritzerenkrieg/tegoya/internal/events"
+	"github.com/kritzerenkrieg/tegoya/internal/health"
+	"github.com/kritzerenkrieg/tegoya/internal/notify"
+	"github.com/kritzerenkrieg/tegoya/internal/state"
+	"github.com/kritzerenkrieg/tegoya/internal/telegram"
+)
+
+// systemPrompt is appended to Claude Code's own system prompt.
+const systemPrompt = `You are running as an always-on agent on a Linux server, set up with tegoya. Your owner talks to you from Telegram: every user message comes from the owner. Your final text answer is sent back to the owner as a Telegram message, converted from Markdown, so keep answers short and readable on a phone. Files the owner sends are saved on this machine and you get their path. You have passwordless sudo on this machine: be careful with anything destructive or hard to undo, and ask the owner first when in doubt.`
+
+// alert gaps per topic (A9)
+var alertGap = map[string]time.Duration{
+	"agent-restart": 10 * time.Minute,
+	"swap":          time.Hour,
+	"startup":       10 * time.Minute,
+}
+
+func cmdRun(args []string, stderr io.Writer) int {
+	if len(args) > 0 {
+		fmt.Fprintln(stderr, "tegoya run takes no arguments; settings come from the environment")
+		return 2
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg, err := config.FromEnv(os.Getenv)
+	if err != nil {
+		log.Error("settings", "err", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	st := state.Store{Dir: cfg.StateDir}
+	tg := &telegram.Client{Token: cfg.TelegramBotToken}
+	owner, err := waitOwner(ctx, st, log)
+	if err != nil {
+		return 0 // stopped while waiting
+	}
+	bin, err := claudeBin(cfg.ClaudeBin)
+	if err != nil {
+		log.Error("Claude Code", "err", err)
+		return 1
+	}
+	inbox := filepath.Join(cfg.WorkDir, "inbox")
+	if err := os.MkdirAll(inbox, 0o700); err != nil {
+		log.Error("work dir", "err", err)
+		return 1
+	}
+
+	n := notify.Notifier{Sender: tg, State: st}
+	alert := func(topic, text string) {
+		gap, ok := alertGap[topic]
+		if !ok {
+			gap = time.Hour
+		}
+		if _, err := n.Owner(ctx, topic, gap, text); err != nil {
+			log.Warn("alert", "topic", topic, "err", err)
+		}
+	}
+
+	var b *bridge.Bridge
+	run := agent.Config{
+		Bin:  bin,
+		Dir:  cfg.WorkDir,
+		Args: []string{"--append-system-prompt", systemPrompt},
+	}
+	r := agent.New(run, handlerFunc{func() *bridge.Bridge { return b }}, log)
+
+	// provider: loaded now, and again when a paused bridge sees a new key
+	var (
+		mu      sync.Mutex
+		loaded  time.Time
+		started bool
+	)
+	startRunner := func() {
+		if !started {
+			started = true
+			go r.Run(ctx)
+		}
+	}
+	reload := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		pr, mod, err := st.Provider()
+		if err != nil || !mod.After(loaded) {
+			return false
+		}
+		loaded = mod
+		r.SetEnv(pr.Env(os.Environ()))
+		if started {
+			r.Restart()
+		} else {
+			startRunner()
+		}
+		return true
+	}
+
+	b = bridge.New(bridge.Config{
+		TG: tg, Agent: r, Store: st, Owner: owner, InboxDir: inbox,
+		Reload: reload, Alert: alert, Log: log,
+	})
+	if pr, mod, err := st.Provider(); err == nil {
+		loaded = mod
+		r.SetEnv(pr.Env(os.Environ()))
+		startRunner()
+	} else {
+		log.Warn("no provider yet", "err", err)
+		b.Pause("no provider key is set up yet.")
+	}
+	go health.Loop(ctx, 5*time.Minute, alert)
+	alert("startup", fmt.Sprintf("✅ tegoya %s is running. Send a message to talk to the agent; /new starts a fresh conversation.", version))
+	log.Info("tegoya running", "version", version, "claude", bin, "work", cfg.WorkDir)
+	b.Run(ctx)
+	log.Info("tegoya stopped")
+	return 0
+}
+
+// handlerFunc forwards runner events to the bridge, which is made after the runner.
+type handlerFunc struct{ b func() *bridge.Bridge }
+
+func (h handlerFunc) Event(e events.Event)               { h.b().Event(e) }
+func (h handlerFunc) Exited(err error, up time.Duration) { h.b().Exited(err, up) }
+
+func waitOwner(ctx context.Context, st state.Store, log *slog.Logger) (int64, error) {
+	for {
+		id, err := st.Owner()
+		if err == nil {
+			return id, nil
+		}
+		if !errors.Is(err, state.ErrNoOwner) {
+			log.Error("owner", "err", err)
+		} else {
+			log.Warn("waiting for an owner: claim the bot first")
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(30 * time.Second):
+		}
+	}
+}
+
+func claudeBin(setting string) (string, error) {
+	if setting != "" {
+		return setting, nil
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		p := filepath.Join(home, ".local", "bin", "claude")
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p, nil
+		}
+	}
+	p, err := exec.LookPath("claude")
+	if err != nil {
+		return "", errors.New("Claude Code not found: install it for the service user, or set TEGOYA_CLAUDE_BIN")
+	}
+	return p, nil
+}
