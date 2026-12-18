@@ -70,7 +70,7 @@ Each flow is behavior of the old package and how tegoya covers it. Owner message
 
 **Owner message (the main loop)**
 1. Old: the plugin pushes the message into the interactive session; Claude answers through the plugin's reply tool.
-2. tegoya (**built**): the bridge gets the message, checks the sender (owner only, private chat), saves any photo or file to the inbox and passes its path, shows typing and a status line per tool call (C6), writes it to Claude Code's stdin; when the `result` event arrives, sends the answer as Telegram HTML (C5), split if long. A `result` with `is_error` is reported as an error, whatever its `subtype`. Messages sent during a running turn wait in a queue and go in, in order, when it ends (A30). `/new` sends `/clear`: a fresh conversation, the agent's memory files stay (C2).
+2. tegoya (**built**): the bridge gets the message, checks the sender (owner only, private chat), saves any photo or file to the inbox and passes its path, shows typing and a status line per tool call (C6), writes it to Claude Code's stdin; when the `result` event arrives, sends the answer as Telegram HTML (C5), split if long. A `result` with `is_error` is reported as an error, whatever its `subtype`. Messages sent during a running turn wait in a queue and go in, in order, when it ends (A30). `/new` sends `/clear`: a fresh conversation, the agent's memory files stay (C2). `/abort` (or `/stop`) is handled at once on the polling side: it drops the queue, sends Claude Code a headless `interrupt` control request, which stops the turn and keeps the conversation, and restarts the agent if the turn has not ended within 10 seconds (C7). A final answer of exactly `NO_REPLY` sends nothing, so the agent can only react (C8).
 
 **Re-login and key change**
 1. Old: `/login`, a missing login, an auth error on screen or a refused token refresh starts the login bot, which stops the agent while it runs.
@@ -115,7 +115,7 @@ Layout is new (A8). Settings: `/etc/tegoya/tegoya.env` (root, 0600), every key i
 
 | Interface | Kind | Spec location |
 |---|---|---|
-| Owner commands | Telegram text: `/login <key>`, `/login`, `/new`, provider key, sign-in code | section D |
+| Owner commands | Telegram text: `/new`, `/abort` (`/stop`), `/help` (**built**); `/login <key>`, `/login`, provider key, sign-in code (Phase D) | section D |
 | Claude Code headless | stream-json over stdin and stdout | `testdata/streamjson/README.md`; `internal/events` |
 | Agent tools | MCP stdio (`tegoya mcp`) → HTTP over the control socket: `POST /send_message`, `/send_file`, `/react` | `internal/control`, `cmd/tegoya/mcp.go` |
 | `tegoya` subcommands | CLI: `run`, `mcp`, `notify [-config FILE] [-topic NAME -every DURATION] MESSAGE`, `version`, `help` (**built**) | `cmd/tegoya/main.go` usage text |

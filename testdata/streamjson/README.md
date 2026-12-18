@@ -18,6 +18,7 @@ Scrubbed before committing: home paths read `/home/user`, and UUIDs (session, me
 | `tool-use.jsonl` | run `echo` with the Bash tool | `assistant` `tool_use`, then `user` `tool_result`, then `result`. |
 | `bad-key.jsonl` | "say hi", with an invalid key | 10 `system`/`api_retry` events (`error_status: 401`, `error: "authentication_failed"`), backing off from 0.5 s to about 35 s, about 3 minutes in all. Then a `result` with `subtype: "success"` **but** `is_error: true`, text `Failed to authenticate. API Error: 401 User not found.` Exit code 1. |
 | `long-answer.jsonl` | a 400-line list | A long `result` (over 4096 characters, so Telegram needs it split); the model used Bash and Read on its own to build it. |
+| `interrupt.jsonl` | "remember marmot, then run `sleep 60`", an interrupt, "which codeword?" | The control request `{"type":"control_request","request_id":"req_1","request":{"subtype":"interrupt"}}` on stdin stops the running tool at once: a `control_response` with `success`, then a `result` with `subtype: "error_during_execution"` and `is_error: true`. The process stays up and the conversation is kept: the next turn answers "marmot" (C7). |
 | `clear-mid-session.jsonl` | "remember walrus", `/clear`, "which word?" | `/clear` works in headless mode: a `conversation_reset` event with a new conversation ID, a zero-turn `result`, then a new `init`. The model still answered "Walrus" because in turn 1 it saved the word to Claude Code's auto-memory files, which a cleared conversation does not remove. |
 
 Notes for the event reader (Phase C):

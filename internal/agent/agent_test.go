@@ -29,8 +29,18 @@ func fakeClaude() {
 	sc := bufio.NewScanner(os.Stdin)
 	session := fmt.Sprintf("s-%d", os.Getpid())
 	for sc.Scan() {
-		var in struct{ Message struct{ Content string } }
+		var in struct {
+			Type      string
+			RequestID string `json:"request_id"`
+			Request   struct{ Subtype string }
+			Message   struct{ Content string }
+		}
 		json.Unmarshal(sc.Bytes(), &in)
+		if in.Type == "control_request" && in.Request.Subtype == "interrupt" {
+			fmt.Printf(`{"type":"control_response","response":{"subtype":"success","request_id":%q}}`+"\n", in.RequestID)
+			fmt.Printf(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"","session_id":%q}`+"\n", session)
+			continue
+		}
 		text := in.Message.Content
 		switch text {
 		case "crash":
@@ -152,5 +162,20 @@ func TestRestartIsAskedFor(t *testing.T) {
 	defer cancel()
 	if err := r.WaitReady(ctx); err != nil {
 		t.Fatal("not restarted")
+	}
+}
+
+func TestInterrupt(t *testing.T) {
+	r, h := start(t)
+	if err := r.Interrupt(); err != nil {
+		t.Fatal(err)
+	}
+	e := h.nextResult(t)
+	if !e.Result.IsError || e.Subtype != "error_during_execution" {
+		t.Fatalf("%+v", e)
+	}
+	r.Send("still here")
+	if e := h.nextResult(t); e.Result.Text != "echo: still here" {
+		t.Fatalf("after interrupt: %q", e.Result.Text)
 	}
 }

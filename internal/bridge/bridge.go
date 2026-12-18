@@ -34,6 +34,7 @@ type Telegram interface {
 type Agent interface {
 	Send(text string) error
 	New() error
+	Interrupt() error
 	Restart()
 	WaitReady(ctx context.Context) error
 }
@@ -67,13 +68,15 @@ type Bridge struct {
 	jobs chan job
 	evs  chan agentEvent
 
-	mu      sync.Mutex
-	current int64 // message being worked on, for the react tool
-	paused  string
-	restart bool // a restart we asked for is under way
+	mu       sync.Mutex
+	current  int64 // message being worked on, for the react tool
+	turnSeq  int   // counts turns, so a late abort timer can tell they changed
+	aborting bool  // /abort was sent during the current turn (C7)
+	paused   string
+	restart  bool // a restart we asked for is under way
 
 	// timings, shortened in tests
-	typingEvery, statusEvery, readyWait time.Duration
+	typingEvery, statusEvery, readyWait, abortWait time.Duration
 }
 
 type job struct {
@@ -100,7 +103,7 @@ func New(c Config) *Bridge {
 		c.Reload = func() bool { return false }
 	}
 	return &Bridge{Config: c, jobs: make(chan job, 100), evs: make(chan agentEvent, 1000),
-		typingEvery: 4500 * time.Millisecond, statusEvery: 3 * time.Second, readyWait: 2 * time.Minute}
+		typingEvery: 4500 * time.Millisecond, statusEvery: 3 * time.Second, readyWait: 2 * time.Minute, abortWait: 10 * time.Second}
 }
 
 // Event and Exited make the bridge the runner's handler.
@@ -169,6 +172,9 @@ func (b *Bridge) handle(ctx context.Context, m *telegram.Message) {
 	case "/start", "/help":
 		b.TG.SendText(ctx, b.Owner, helpText, m.MessageID)
 		return
+	case "/abort", "/stop":
+		b.abort(ctx, m)
+		return
 	case "/new":
 		b.enqueue(ctx, job{msg: m, isNew: true})
 		return
@@ -186,7 +192,8 @@ func (b *Bridge) handle(ctx context.Context, m *telegram.Message) {
 
 const helpText = `This chat talks to your agent. Send a message, a photo or a file and it works on it; messages sent while it is busy wait their turn.
 
-/new  start a fresh conversation (the agent keeps its memory files)`
+/new    start a fresh conversation (the agent keeps its memory files)
+/abort  stop what the agent is doing now and drop the messages waiting their turn`
 
 func (b *Bridge) enqueue(ctx context.Context, j job) {
 	select {
@@ -308,10 +315,13 @@ func (b *Bridge) turn(ctx context.Context, j job) {
 	}
 	b.mu.Lock()
 	b.current = msgID
+	b.turnSeq++
+	b.aborting = false
 	b.mu.Unlock()
 	defer func() {
 		b.mu.Lock()
 		b.current = 0
+		b.aborting = false
 		b.mu.Unlock()
 	}()
 	if j.isNew {
@@ -346,7 +356,7 @@ func (b *Bridge) turn(ctx context.Context, j job) {
 		case ev := <-b.evs:
 			if ev.exited {
 				b.mu.Lock()
-				asked := b.restart
+				asked := b.restart || b.aborting
 				b.restart = false
 				b.mu.Unlock()
 				if !asked {
@@ -370,6 +380,13 @@ func (b *Bridge) turn(ctx context.Context, j job) {
 					return
 				}
 			case events.Result:
+				b.mu.Lock()
+				aborted := b.aborting
+				b.mu.Unlock()
+				if aborted {
+					b.TG.SendText(ctx, b.Owner, "🛑 Stopped.", msgID)
+					return
+				}
 				if j.isNew {
 					b.TG.SendText(ctx, b.Owner, "🆕 Started a fresh conversation. The agent's memory files are kept.", msgID)
 					return
@@ -379,11 +396,69 @@ func (b *Bridge) turn(ctx context.Context, j job) {
 					return
 				}
 				st.done()
+				if strings.TrimSpace(e.Result.Text) == NoReply { // C8
+					return
+				}
 				b.answer(ctx, e.Result.Text, msgID)
 				return
 			}
 		}
 	}
+}
+
+// NoReply as the whole final answer means: send nothing (C8).
+const NoReply = "NO_REPLY"
+
+// abort stops the current turn and drops the queue (C7). It runs on the
+// polling goroutine, so it works while a turn is busy.
+func (b *Bridge) abort(ctx context.Context, m *telegram.Message) {
+	dropped := 0
+	for {
+		select {
+		case <-b.jobs:
+			dropped++
+			continue
+		default:
+		}
+		break
+	}
+	note := ""
+	switch dropped {
+	case 0:
+	case 1:
+		note = " Dropped 1 waiting message."
+	default:
+		note = fmt.Sprintf(" Dropped %d waiting messages.", dropped)
+	}
+	b.mu.Lock()
+	running := b.current != 0
+	seq := b.turnSeq
+	if running {
+		b.aborting = true
+	}
+	b.mu.Unlock()
+	if !running {
+		b.TG.SendText(ctx, b.Owner, "Nothing is running."+note, m.MessageID)
+		return
+	}
+	b.TG.SendText(ctx, b.Owner, "🛑 Stopping the current task…"+note, m.MessageID)
+	if err := b.Agent.Interrupt(); err != nil {
+		b.Log.Warn("interrupt", "err", err)
+	}
+	go func() { // no answer to the interrupt: restart
+		sleep(ctx, b.abortWait)
+		b.mu.Lock()
+		stuck := b.current != 0 && b.turnSeq == seq && b.aborting
+		if stuck {
+			b.restart = true
+		}
+		b.mu.Unlock()
+		if stuck {
+			b.Log.Warn("interrupt not answered, restarting the agent")
+			b.Agent.Restart()
+			b.TG.SendText(ctx, b.Owner, "🛑 The agent did not stop within 10 seconds, so it was restarted with a fresh conversation.", 0)
+		}
+	}()
 }
 
 // waitExit swallows events until the restarted process has exited.

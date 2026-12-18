@@ -46,6 +46,7 @@ type Runner struct {
 	stdin io.WriteCloser
 	cmd   *exec.Cmd
 	ready chan struct{} // closed when a process is running
+	reqs  int           // control request counter
 
 	// backoff after a crash; replaced in tests
 	minWait, maxWait time.Duration
@@ -83,6 +84,29 @@ func (r *Runner) Send(text string) error {
 	r.mu.Unlock()
 	if w == nil {
 		return ErrNotRunning
+	}
+	_, err = w.Write(append(line, '\n'))
+	return err
+}
+
+// Interrupt asks Claude Code to stop the current turn (C7). The turn ends with
+// a result event with is_error set; the conversation is kept.
+func (r *Runner) Interrupt() error {
+	r.mu.Lock()
+	r.reqs++
+	id := r.reqs
+	w := r.stdin
+	r.mu.Unlock()
+	if w == nil {
+		return ErrNotRunning
+	}
+	line, err := json.Marshal(map[string]any{
+		"type":       "control_request",
+		"request_id": fmt.Sprintf("tegoya_%d", id),
+		"request":    map[string]any{"subtype": "interrupt"},
+	})
+	if err != nil {
+		return err
 	}
 	_, err = w.Write(append(line, '\n'))
 	return err

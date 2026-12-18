@@ -82,6 +82,16 @@ type fakeAgent struct {
 	got      []string
 	restarts int
 	script   func(text string) []events.Event
+	// stuck: Interrupt gets no answer
+	stuck bool
+}
+
+func (a *fakeAgent) Interrupt() error {
+	if a.stuck {
+		return nil
+	}
+	go a.b.Event(events.Event{Kind: events.Result, Subtype: "error_during_execution", Result: &events.ResultInfo{IsError: true}})
+	return nil
 }
 
 func (a *fakeAgent) Send(t string) error {
@@ -378,4 +388,70 @@ func TestRecordedBadKey(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("took %v; must not wait for the retries", d)
 	}
+}
+
+func TestNoReply(t *testing.T) {
+	e := setup(t, func(t string) []events.Event {
+		if t == "react only" {
+			return []events.Event{result(" NO_REPLY\n", false)}
+		}
+		return []events.Event{result("visible", false)}
+	})
+	e.send(owner, "react only")
+	e.send(owner, "then talk")
+	out := e.waitFor(t, "second answer", has("html", "visible"))
+	for _, s := range out {
+		if (s.kind == "html" || s.kind == "text") && s.text != "visible" {
+			t.Fatalf("NO_REPLY turn sent %+v", s)
+		}
+	}
+}
+
+func TestAbortMidTurnDropsQueue(t *testing.T) {
+	e := setup(t, func(t string) []events.Event { return nil }) // turns never finish by themselves
+	e.send(owner, "long job")
+	time.Sleep(50 * time.Millisecond)
+	e.send(owner, "queued 1")
+	e.send(owner, "queued 2")
+	time.Sleep(50 * time.Millisecond)
+	e.send(owner, "/abort")
+	e.waitFor(t, "abort note", has("text", "Dropped 2 waiting messages"))
+	e.waitFor(t, "stopped", has("text", "🛑 Stopped."))
+	time.Sleep(100 * time.Millisecond)
+	e.ag.mu.Lock()
+	defer e.ag.mu.Unlock()
+	if len(e.ag.got) != 1 || e.ag.restarts != 0 {
+		t.Fatalf("agent got %q, restarts %d", e.ag.got, e.ag.restarts)
+	}
+}
+
+func TestAbortStuckRestarts(t *testing.T) {
+	e := setup(t, func(t string) []events.Event { return nil })
+	e.b.abortWait = 50 * time.Millisecond
+	e.ag.stuck = true
+	e.send(owner, "long job")
+	time.Sleep(50 * time.Millisecond)
+	e.send(owner, "/abort")
+	e.waitFor(t, "restart note", has("text", "did not stop within 10 seconds"))
+	if e.ag.restarts != 1 {
+		t.Fatalf("restarts %d", e.ag.restarts)
+	}
+	// the restart must not also report a crash
+	time.Sleep(100 * time.Millisecond)
+	for _, s := range e.tg.all() {
+		if strings.Contains(s.text, "stopped while working") {
+			t.Fatalf("crash note after abort: %+v", s)
+		}
+	}
+	select {
+	case a := <-e.alerts:
+		t.Fatalf("alert after abort: %s", a)
+	default:
+	}
+}
+
+func TestAbortIdle(t *testing.T) {
+	e := setup(t, func(string) []events.Event { return nil })
+	e.send(owner, "/abort")
+	e.waitFor(t, "idle note", has("text", "Nothing is running."))
 }

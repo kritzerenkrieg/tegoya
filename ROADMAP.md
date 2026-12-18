@@ -63,6 +63,7 @@ flowchart LR
 - [x] Telegram bridge: owner check, typing indicator, status message (C6), message in, answer out in Telegram HTML with plain-text fallback (C5), long-message splitting, queue for messages sent during a turn (A4, A21, A30, C5, C6). Done when: tests against a fake Bot API pass, and on the test VM a message gets an answer.
 - [ ] Agent tools (`tegoya mcp` + control socket): send message, send file, react (A5, A10, A21). Done when: on the test VM the agent reacts to a message and sends a file when asked.
 - [x] Error handling: 401/403/402 on the first retry stop the turn, tell the owner and pause; a new key unpauses; 429 and 5xx only if the turn fails (A19, C1). Done when: tests replay the recorded bad-key session and assert the owner message and the pause.
+- [ ] `/abort` and `NO_REPLY` (C7, C8). Done when: tests cover abort mid-turn (queue dropped, conversation kept), abort with no answer within 10 s (restart), abort while idle, and a `NO_REPLY` turn sending nothing; on the test VM `/abort` stops a long command.
 - [ ] Claude usage limit: "paused until" notes and catch-up after the reset (A19, A29). Done when: tests replay a recorded usage-limit session. Waits for A29 (Claude-provider testing on hold).
 - [x] Health loop: restart a dead agent, swap warning (A6). Done when: tests cover each trigger; on the test VM killing the agent gives one restart and one alert.
 - [ ] Claude token lifetime warning, Claude provider only (A6, A29, A33). Done when: tests with a fake token cover "far from the end", "close to the end" and "ended".
