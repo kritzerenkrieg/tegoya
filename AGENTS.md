@@ -17,14 +17,13 @@ Read `DECISIONS.md` first. It overrules `ARCHITECTURE.md` and `ROADMAP.md` where
 
 ## Commands
 
-From A10 and A11; Phase B makes them work for real.
-
 - Install: `go mod download`
-- Build: `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/tegoya ./cmd/tegoya` (A2, A11)
+- Build: `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/tegoya-linux-amd64 ./cmd/tegoya` (`GOARCH=arm64` for arm64; A11, B1)
 - Test (all): `go test ./...`
 - Test (single): `go test ./internal/<pkg> -run <TestName>`
-- Lint / format: `gofmt -l . && go vet ./...` (output of `gofmt -l` must be empty)
+- Lint / format: `test -z "$(gofmt -l .)" && go vet ./...`
 - Typecheck: covered by `go build ./...` and `go vet ./...`
+- CI runs all of the above plus a secret scan on every push (B6).
 
 ## Phase start
 

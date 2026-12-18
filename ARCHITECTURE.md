@@ -2,7 +2,7 @@
 
 How the system is built. `DECISIONS.md` overrules this file wherever they disagree. Cite decision codes (`B2`) instead of restating the choice or its reason. Update this file at the end of every phase so it describes the system as built.
 
-**Status: draft in Phase A.** Nothing is built yet. Parts marked *(open)* depend on rows still open (A28) or on the Claude-provider check that is on hold (A29). Section D is the parity list: what the old Bun/bash package does, frozen as reference (A16), and how tegoya covers it (A1). tegoya runs Claude Code headless (A5, A7), so the old package's terminal handling (tmux, screen reading, dialog answering) has no counterpart.
+**Status: Phase B built** (binary, settings, state, Telegram client, `notify`); the rest is planned. Parts marked *(open)* depend on rows still open (A28) or on the Claude-provider check that is on hold (A29). Section D is the parity list: what the old Bun/bash package does, frozen as reference (A16), and how tegoya covers it (A1). tegoya runs Claude Code headless (A5, A7), so the old package's terminal handling (tmux, screen reading, dialog answering) has no counterpart.
 
 ```mermaid
 flowchart LR
@@ -55,7 +55,7 @@ An always-on Claude Code on a small VPS that the owner controls from Telegram. S
 | Setup and login | Claim the owner with a one-time key; take a provider API key from a message and delete that message; for the Claude provider, run `claude setup-token` with the owner and store the token | `login-bot.ts` (Bun) | daemon (A18, A24, A33) |
 | Token lifetime | Warn the owner before the Claude token ends (Claude provider only) | token refresh + expiry timers | daemon loop (A6, A33; details *(open)* until A29) |
 | Health | Restart a dead agent process; swap warning | `claude-health.sh` | daemon (A6) |
-| Notifier | Message the owner, with per-topic rate limits | `tg-notify.sh` | internal package (A9) |
+| Notifier | Message the owner, with per-topic rate limits | `tg-notify.sh` | **built:** `internal/notify`, `tegoya notify` (A9, B3) |
 | Arm | Store the bot token and the hash of a one-time owner key | `arm-login.sh` | `arm` subcommand |
 | Installer | Base packages, swap, firewall, Claude Code, workspace, unit | `setup-vps.sh` | `install` subcommand (A11) |
 | Operator MCP server | Shell, files and status tools over SSH; the agent's recent activity; send a message as the owner | `server.js` (Node), key embedded | Go, key read from a path (A10, A12, A32) |
@@ -98,18 +98,18 @@ Each flow is behavior of the old package and how tegoya covers it. Owner message
 
 ## E. Data
 
-Layout is new (A8) and is written in Phase B. What must be kept:
+Layout is new (A8). Settings: `/etc/tegoya/tegoya.env` (root, 0600), every key in `.env.example` (B3). State: `/var/lib/tegoya/` (root, 0700). **Built** rows are marked; the rest is planned.
 
 | Entity | Fields that matter | Lifetime |
 |---|---|---|
-| Bot token | Telegram bot token, 0600 | until revoked |
-| Owner | numeric Telegram ID | until re-armed |
+| Bot token | `TELEGRAM_BOT_TOKEN` in the settings file (**built**) | until revoked |
+| Owner | numeric Telegram ID in `owner`, 0600 (**built**; written by hand until Phase D) | until re-armed |
 | One-time key hash | SHA-256 hex | deleted on first claim |
 | Provider settings | provider, model, API key (0600) | until changed by the owner |
 | Claude token | `setup-token` token, 0600, passed as `CLAUDE_CODE_OAUTH_TOKEN` (A33) | until it ends or the owner redoes it |
 | Session | current Claude Code session id, for logs and `/new` | until a restart or `/new` (A31) |
-| Alert state | last alert per topic, limit-until time | until cleared |
-| Logs | daemon and agent event logs | rotated (to decide) |
+| Alert state | `alerts/<topic>`, the file's modification time is the last alert (**built**); limit-until time later | until cleared |
+| Logs | systemd journal only (B5) | journal retention |
 
 ## F. Interfaces and contracts
 
@@ -118,7 +118,7 @@ Layout is new (A8) and is written in Phase B. What must be kept:
 | Owner commands | Telegram text: `/login <key>`, `/login`, `/new`, provider key, sign-in code | section D |
 | Claude Code headless | stream-json over stdin and stdout | A5 evidence; to write in Phase C |
 | tegoya MCP tools | MCP stdio, started by Claude Code | Phase C |
-| `tegoya` subcommands | CLI | Phase B |
+| `tegoya` subcommands | CLI: `notify [-config FILE] [-topic NAME -every DURATION] MESSAGE`, `version`, `help` (**built**) | `cmd/tegoya/main.go` usage text |
 | Operator MCP tools | MCP stdio | section D, A32 |
 
 ## G. Stack
@@ -153,11 +153,13 @@ Layout is new (A8) and is written in Phase B. What must be kept:
 
 ## J. Repository layout
 
-*(proposed, settled in Phase B)*
+```
+cmd/tegoya/          the tegoya command; built: notify, version; later: daemon, mcp, arm, install
+internal/config/     settings file parser; every key is listed in .env.example (B3)
+internal/state/      owner and alert state in the state directory (B3)
+internal/telegram/   Bot API client over net/http, retries 429 (retry_after) and 5xx (A4, A10)
+internal/notify/     message the owner, per-topic rate limit (A9)
+.github/workflows/   CI: gofmt, vet, test, static builds, secret scan (B6)
+```
 
-```
-cmd/tegoya/      daemon, mcp, arm, install subcommands
-cmd/opmcp/       operator MCP server (name to settle in Phase F)
-internal/        telegram, agent runner, events, providers, auth, state, notify
-testdata/        recorded stream-json event logs
-```
+Planned: `cmd/opmcp/` (operator MCP server, Phase F), `internal/` packages for the agent runner, events, providers and auth, and `testdata/` with recorded stream-json event logs.

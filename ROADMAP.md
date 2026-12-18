@@ -33,7 +33,7 @@ flowchart LR
 - [x] Triage A29–A33 (A29–A33). Done when: A29–A33 are Decided.
 - [x] Spike: Claude Code on the test VM with OpenRouter (A17, A27). Done when: one task with tool use completes, and the findings and options are recorded in the A27 row for the user to decide.
 - [ ] [P] Record stream-json event logs on the test VM (normal answer, tool use, bad key, long answer) as test fixtures (A5, A22). Done when: the logs exist in `testdata/` with no hostnames, IDs, tokens or keys in them.
-- [ ] Create the standalone repository and move these docs into it (A2, A14, A20). Done when: `git log` in the new repository shows the docs commit, and nothing of the project is left in the old location.
+- [x] Create the standalone repository and move these docs into it (A2, A14, A20). Done when: `git log` in the new repository shows the docs commit, and nothing of the project is left in the old location.
 - [x] Prepare the test VM: base packages, Claude Code, the new test bot and OpenRouter access (A13, A17, A18). Done when: the agent answers one prompt through OpenRouter on the test VM and the test bot answers `getMe`.
 - [x] Update `ARCHITECTURE.md` to match the decisions (A codes). Done when: no *(proposed)* mark remains for a Decided row.
 
@@ -43,14 +43,14 @@ flowchart LR
 **Exit:** `tegoya notify "test"` delivers a message to the test bot's owner from the test VM.
 **Out of scope:** session handling, login.
 
-- [ ] `LICENSE` (MIT) and `README.md` with the root-access warning at the top (B2, B4). Done when: both files exist, and the warning says that the agent has full root access, that the risk is entirely the operator's, and that nobody, the author included, guarantees safety or security.
-- [ ] `.env.example` with every setting, commented, no real values (B3). Done when: every setting the code reads appears in it, checked by a test.
+- [x] `LICENSE` (MIT) and `README.md` with the root-access warning at the top (B2, B4). Done when: both files exist, and the warning says that the agent has full root access, that the risk is entirely the operator's, and that nobody, the author included, guarantees safety or security.
+- [x] `.env.example` with every setting, commented, no real values (B3). Done when: every setting the code reads appears in it, checked by a test.
 - [ ] CI: GitHub Actions running build, vet, test, `gofmt` check and a secret scan (B6). Done when: the workflow passes on a push.
-- [ ] Module, layout, build and test commands; fill in `AGENTS.md` Commands (A2, A10, A11, B1). Done when: `go build ./...`, `go vet ./...` and `go test ./...` pass, and a static `linux/amd64` binary is built.
-- [ ] Config and state paths (A8, B3, B5). Done when: unit tests cover reading the settings file and the state directory from a temp root.
-- [ ] Telegram client: `sendMessage`, `getUpdates` with timeout and retry (A10). Done when: tests against a fake Bot API server pass.
-- [ ] `notify` subcommand with per-topic rate limits (A9). Done when: test shows a second alert within the gap is suppressed, and the test VM delivers one message.
-- [ ] Update `ARCHITECTURE.md` to match what was built (B codes). Done when: sections C, E, F and J match the code, and B codes are cited.
+- [x] Module, layout, build and test commands; fill in `AGENTS.md` Commands (A2, A10, A11, B1). Done when: `go build ./...`, `go vet ./...` and `go test ./...` pass, and a static `linux/amd64` binary is built.
+- [x] Config and state paths (A8, B3, B5). Done when: unit tests cover reading the settings file and the state directory from a temp root.
+- [x] Telegram client: `sendMessage`, `getUpdates` with timeout and retry (A10). Done when: tests against a fake Bot API server pass.
+- [x] `notify` subcommand with per-topic rate limits (A9). Done when: test shows a second alert within the gap is suppressed, and the test VM delivers one message.
+- [x] Update `ARCHITECTURE.md` to match what was built (B codes). Done when: sections C, E, F and J match the code, and B codes are cited.
 
 ## Phase C: Agent runner, bridge and events
 
