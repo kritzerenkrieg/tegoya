@@ -519,7 +519,8 @@ func (f *fakeSetup) SetModel(_ context.Context, id string) error {
 	return nil
 }
 
-const goodKey = "sk-or-v1-0123456789abcdef0123456789"
+// test keys are built, so no literal in the source looks like a real key
+var goodKey = "sk-or-v1-" + strings.Repeat("a1", 15)
 
 // setupEnv starts a bridge with no owner and no provider.
 func setupEnv(t *testing.T, fs *fakeSetup) *env {
@@ -563,7 +564,7 @@ func TestClaimThenKeyThenChat(t *testing.T) {
 	e.send(owner, "what can you do?")
 	e.waitFor(t, "asked for key", has("text", "Send your OpenRouter API key first"))
 	// a rejected key
-	bad := e.send(owner, "sk-or-v1-bad3456789abcdef0123456789")
+	bad := e.send(owner, "sk-or-v1-bad"+strings.Repeat("b2", 12))
 	e.waitFor(t, "rejected", has("text", "OpenRouter rejected that key"))
 	// the good key
 	k := e.send(owner, goodKey)
@@ -572,7 +573,7 @@ func TestClaimThenKeyThenChat(t *testing.T) {
 		t.Fatal("key messages not deleted")
 	}
 	for _, s := range out {
-		if strings.Contains(s.text, goodKey) || strings.Contains(s.text, "bad3456789") || strings.Contains(s.text, "banana") {
+		if strings.Contains(s.text, goodKey) || strings.Contains(s.text, strings.Repeat("b2", 12)) || strings.Contains(s.text, "banana") {
 			t.Fatalf("a secret was echoed: %+v", s)
 		}
 	}

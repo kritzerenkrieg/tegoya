@@ -53,7 +53,7 @@ func TestProviderEnv(t *testing.T) {
 }
 
 func TestClaudeProviderEnv(t *testing.T) {
-	p := Provider{Kind: "claude", APIKey: "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz"}
+	p := Provider{Kind: "claude", APIKey: "sk-ant-oat01-" + strings.Repeat("t", 26)} // built, not a literal key
 	if err := p.Valid(); err != nil {
 		t.Fatal(err)
 	}

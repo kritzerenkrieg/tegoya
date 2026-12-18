@@ -28,12 +28,20 @@ WARNING: the agent has full root access to this machine. Containing it is
 your responsibility alone; nobody, the author included, guarantees it is safe.
 
 Usage:
+  sudo ./tegoya install [-bot-token-file FILE] [-accept-risk]
+  sudo tegoya uninstall [-purge]
   tegoya run
   tegoya arm [-config FILE] [-replace-owner]
   tegoya notify [-config FILE] [-topic NAME -every DURATION] MESSAGE...
   tegoya version
 
 Commands:
+  install   Set up this machine (Debian 13): packages, swap, firewall, the
+            tegoya user with passwordless sudo, Claude Code, settings, the
+            systemd service, then the one-time owner key. Run it again to
+            upgrade; settings and state are kept.
+  uninstall Remove the service, binary and sudo rule; -purge also deletes
+            the settings, the state and the tegoya user.
   run       Run the agent and the Telegram bridge (the systemd service runs
             this). Settings come from the environment.
   arm       Print a one-time key (valid 24 h) the owner claims the bot with:
@@ -66,6 +74,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdMCP(args[1:], stderr)
 	case "arm":
 		return cmdArm(args[1:], stdout, stderr)
+	case "install":
+		return cmdInstall(args[1:], os.Stdin, stdout, stderr)
+	case "uninstall":
+		return cmdUninstall(args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

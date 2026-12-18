@@ -11,7 +11,7 @@
 
 An always-on [Claude Code](https://code.claude.com) agent on a small Linux server, controlled from Telegram. Written in Go.
 
-**Status: early development.** Nothing here is usable yet. The plan lives in [`ROADMAP.md`](ROADMAP.md), the design in [`ARCHITECTURE.md`](ARCHITECTURE.md), and every settled choice in [`DECISIONS.md`](DECISIONS.md).
+**Status: early development.** It runs, but there is no release yet. The plan lives in [`ROADMAP.md`](ROADMAP.md), the design in [`ARCHITECTURE.md`](ARCHITECTURE.md), and every settled choice in [`DECISIONS.md`](DECISIONS.md).
 
 ## What it will do
 
@@ -21,6 +21,16 @@ An always-on [Claude Code](https://code.claude.com) agent on a small Linux serve
 - Take your provider key from a Telegram message and delete that message right away.
 - Recover on its own: restart a crashed agent, tell you about provider limits, and pick your messages up again when the limit ends.
 - Ship as one static binary with an `install` command.
+
+## Install
+
+On a fresh Debian 13 server you can afford to lose, as root:
+
+```sh
+sudo ./tegoya install
+```
+
+It asks you to accept the warning above and for the bot token from [@BotFather](https://t.me/BotFather), sets up the machine, and prints a one-time owner key. Send it to your bot as `/login <key>`, then send your OpenRouter API key. Run `install` again to upgrade; `sudo tegoya uninstall --purge` removes everything.
 
 ## Settings
 

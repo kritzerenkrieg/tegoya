@@ -13,10 +13,17 @@ import (
 	"github.com/kritzerenkrieg/tegoya/internal/state"
 )
 
+// test keys are built, so no literal in the source looks like a real key
+var (
+	goodKey = "sk-or-v1-" + strings.Repeat("g", 24)
+	badKey  = "sk-or-v1-" + strings.Repeat("b", 24)
+	testTok = "sk-ant-oat01-" + strings.Repeat("t", 30)
+)
+
 type fakeOR struct{}
 
 func (fakeOR) CheckKey(_ context.Context, key string) (openrouter.KeyInfo, error) {
-	if key == "sk-or-v1-goodgoodgoodgoodgood" {
+	if key == goodKey {
 		l, r := 10.0, 8.0
 		return openrouter.KeyInfo{Limit: &l, Remaining: &r}, nil
 	}
@@ -134,13 +141,13 @@ func TestBurnAfterTwentyFailures(t *testing.T) {
 
 func TestSetKeyAndModel(t *testing.T) {
 	s, _ := newSetup(t)
-	if _, err := s.SetKey(context.Background(), "sk-or-v1-badbadbadbadbadbad"); !errors.Is(err, openrouter.ErrRejected) {
+	if _, err := s.SetKey(context.Background(), badKey); !errors.Is(err, openrouter.ErrRejected) {
 		t.Fatalf("err=%v", err)
 	}
 	if s.HasProvider() {
 		t.Fatal("a rejected key must not be stored")
 	}
-	sum, err := s.SetKey(context.Background(), " sk-or-v1-goodgoodgoodgoodgood\n")
+	sum, err := s.SetKey(context.Background(), " "+goodKey+"\n")
 	if err != nil || sum != "$8.00 of a $10.00 limit left" || !s.HasProvider() {
 		t.Fatalf("%q %v", sum, err)
 	}
@@ -151,7 +158,7 @@ func TestSetKeyAndModel(t *testing.T) {
 		t.Fatalf("%v %q", err, s.Model())
 	}
 	// a new key keeps the model
-	s.SetKey(context.Background(), "sk-or-v1-goodgoodgoodgoodgood")
+	s.SetKey(context.Background(), goodKey)
 	if s.Model() != "deepseek/x" {
 		t.Fatal("model lost")
 	}
@@ -167,7 +174,7 @@ func (f *fakeClaude) URL(context.Context) (string, error) {
 }
 func (f *fakeClaude) Finish(_ context.Context, code string) (string, error) {
 	if code == "good" {
-		return "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz", nil
+		return testTok, nil
 	}
 	return "", errors.New("OAuth error: Invalid code")
 }
@@ -211,7 +218,7 @@ func TestClaudeLogin(t *testing.T) {
 }
 
 func TestLooksLikeKey(t *testing.T) {
-	for in, want := range map[string]bool{"sk-or-v1-abcdefghijklmnopqrstuvwxyz0123": true, " sk-or-v1-abcdefghijklmnopqrstuvwx \n": true, "sk-ant-abc": false, "hello": false, "sk-or-short": false} {
+	for in, want := range map[string]bool{goodKey: true, " " + goodKey + " \n": true, "sk-ant-abc": false, "hello": false, "sk-or-short": false} {
 		if LooksLikeKey(in) != want {
 			t.Errorf("%q", in)
 		}

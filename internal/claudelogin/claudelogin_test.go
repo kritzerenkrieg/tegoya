@@ -12,6 +12,9 @@ import (
 
 // With FAKE_SETUP_TOKEN set, the test binary acts like `claude setup-token`:
 // a terminal UI with escape codes, the URL, then a code read from the terminal.
+// the fake token is built, so no literal in the source looks like a real one
+var fakeToken = "sk-ant-oat01-" + strings.Repeat("Ab", 16) + "_x-0"
+
 func TestMain(m *testing.M) {
 	if os.Getenv("FAKE_SETUP_TOKEN") == "1" {
 		fmt.Print("\x1b[?25l\x1b[2J\x1b[1;1HWelcome to Claude Code v2.1.352\r\n")
@@ -22,7 +25,7 @@ func TestMain(m *testing.M) {
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n') // the terminal turns the typed \r into \n
 		line = strings.TrimSpace(line)
 		if line == "good-code#state" {
-			fmt.Print("\r\n\x1b[32m✓ Long-lived authentication token created successfully!\x1b[0m\r\n\r\nYour OAuth token (valid for 1 year):\r\n\r\nsk-ant-oat01-ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdef-0123\r\n")
+			fmt.Print("\r\n\x1b[32m✓ Long-lived authentication token created successfully!\x1b[0m\r\n\r\nYour OAuth token (valid for 1 year):\r\n\r\n" + fakeToken + "\r\n")
 			os.Exit(0)
 		}
 		fmt.Print("\r\n\x1b[31mOAuth error: Invalid code. Please make sure the full code was copied\x1b[0m\r\n")
@@ -58,7 +61,7 @@ func TestGoodCode(t *testing.T) {
 	}
 	// spaces and a trailing newline from a paste are fine
 	tok, err := s.Finish(ctx(t), " good-code#state \n")
-	if err != nil || tok != "sk-ant-oat01-ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdef-0123" {
+	if err != nil || tok != fakeToken {
 		t.Fatalf("tok=%q err=%v", tok, err)
 	}
 }

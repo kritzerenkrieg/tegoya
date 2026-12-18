@@ -74,22 +74,22 @@ flowchart LR
 
 - [ ] Claude usage limit: "paused until" notes and catch-up after the reset (A19, A29). Done when: tests replay a recorded usage-limit session. Waits for A29 (Claude-provider testing on hold).
 - [ ] Claude token lifetime warning, Claude provider only (A6, A29, A33). Done when: tests with a fake token cover "far from the end", "close to the end" and "ended".
-- [ ] `arm` subcommand: 4-word key, valid 24 h, printed once with the `t.me` link, only its hash stored; refuses with an owner unless `--replace-owner` (A8, D1). Done when: tests show the stored hash matches the key, the key itself is never written, and the refusal.
-- [ ] Owner claim: `/login <key>` with constant-time compare; 5 tries per sender per hour, then an hour ignored; burned after 20; no hints; the key message deleted (A8, D2, A24). Done when: tests cover right key, wrong key, expiry, the rate limit, the burn and the deletion.
-- [ ] Provider key from a message: checked with OpenRouter first, stored 0600, message deleted, confirmed with the credit left and never the key (A18, A24, D5). Done when: tests against a fake OpenRouter cover a valid key, a rejected key and the deletion, and the exit check passes with OpenRouter.
-- [ ] `/model` and `/model <id>`, checked against OpenRouter's model list, restart with a fresh conversation (A27, D3). Done when: tests cover showing, a known model, an unknown model and the restart.
-- [ ] Claude provider setup with `claude setup-token`: link, code relay, token stored 0600, hidden from owners until A29 resumes (A29, A33, D6). Done when: tests against a fake `claude` binary cover the link, a good code, a wrong code and the stored token; the real end-to-end run waits for A29.
-- [ ] Key change: `/login` without a key asks for one; while paused for a rejected key, an `sk-or-…` message is taken as the new key (A18, C1, D4). Done when: tests cover both paths, the deletion, and the agent coming back with the new key.
-- [ ] Update `ARCHITECTURE.md` to match what was built (D codes). Done when: the login flows in section D match the code.
+- [x] `arm` subcommand: 4-word key, valid 24 h, printed once with the `t.me` link, only its hash stored; refuses with an owner unless `--replace-owner` (A8, D1). Done when: tests show the stored hash matches the key, the key itself is never written, and the refusal.
+- [x] Owner claim: `/login <key>` with constant-time compare; 5 tries per sender per hour, then an hour ignored; burned after 20; no hints; the key message deleted (A8, D2, A24). Done when: tests cover right key, wrong key, expiry, the rate limit, the burn and the deletion.
+- [x] Provider key from a message: checked with OpenRouter first, stored 0600, message deleted, confirmed with the credit left and never the key (A18, A24, D5). Done when: tests against a fake OpenRouter cover a valid key, a rejected key and the deletion, and the exit check passes with OpenRouter.
+- [x] `/model` and `/model <id>`, checked against OpenRouter's model list, restart with a fresh conversation (A27, D3). Done when: tests cover showing, a known model, an unknown model and the restart.
+- [x] Claude provider setup with `claude setup-token`: link, code relay, token stored 0600, hidden from owners until A29 resumes (A29, A33, D6). Done when: tests against a fake `claude` binary cover the link, a good code, a wrong code and the stored token; the real end-to-end run waits for A29. Built: `internal/claudelogin` runs it on a pseudo-terminal; off unless `TEGOYA_CLAUDE_LOGIN=1`.
+- [x] Key change: `/login` without a key asks for one; while paused for a rejected key, an `sk-or-…` message is taken as the new key (A18, C1, D4). Done when: tests cover both paths, the deletion, and the agent coming back with the new key.
+- [x] Update `ARCHITECTURE.md` to match what was built (D codes). Done when: the login flows in section D match the code.
 
 ## Phase E: Installer
 
 **Goal:** one command prepares a fresh Debian 13 VPS.
 **Exit:** after `tegoya uninstall --purge` on the test VM, a fresh `tegoya install` reaches the Phase D exit with no other command.
 
-- [ ] `install` subcommand: root-access warning with explicit confirmation, packages, swap, firewall (SSH kept open), the `tegoya` user and sudo rule, Claude Code, settings with the bot token checked by `getMe`, the systemd unit, then `arm` (A6, A7, A11, A17, B4, C4, E1, E2, E3). Done when: unit tests cover each step's decision, and running it twice on the test VM changes nothing the second time.
-- [ ] Upgrade in place and `uninstall [--purge]` (E4). Done when: on the test VM an upgrade keeps the owner and the key, and `uninstall --purge` leaves no tegoya files, user or unit behind.
-- [ ] Update `ARCHITECTURE.md` to match what was built (E codes). Done when: sections C and I match the installer.
+- [x] `install` subcommand: root-access warning with explicit confirmation, packages, swap, firewall (SSH kept open), the `tegoya` user and sudo rule, Claude Code, settings with the bot token checked by `getMe`, the systemd unit, then `arm` (A6, A7, A11, A17, B4, C4, E1, E2, E3). Done when: unit tests cover each step's decision, and running it twice on the test VM changes nothing the second time. Met 2026-12-18: every step reported `ok` on the second run.
+- [ ] Upgrade in place and `uninstall [--purge]` (E4). Done when: on the test VM an upgrade keeps the owner and the key, and `uninstall --purge` leaves no tegoya files, user or unit behind. `uninstall --purge` met 2026-12-18; the upgrade keeping the owner is checked with the Phase E exit.
+- [x] Update `ARCHITECTURE.md` to match what was built (E codes). Done when: sections C and I match the installer.
 
 ## Phase F: Operator MCP server
 

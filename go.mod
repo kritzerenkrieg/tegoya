@@ -7,6 +7,7 @@ toolchain go1.24.4
 require (
 	github.com/modelcontextprotocol/go-sdk v1.4.0
 	golang.org/x/sys v0.40.0
+	golang.org/x/term v0.39.0
 )
 
 require (
