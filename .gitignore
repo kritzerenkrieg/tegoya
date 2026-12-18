@@ -1,0 +1,7 @@
+# build output
+/dist/
+# never commit keys, tokens or local config
+*.key
+*.pem
+.env
+.env.*

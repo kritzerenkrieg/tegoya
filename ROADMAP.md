@@ -1,0 +1,122 @@
+# Roadmap
+
+Planned work, in order. `DECISIONS.md` overrules this file wherever they disagree. Phases are lettered (Phase A, Phase B, and so on; after Z comes AA, AB ...) and match decision codes. A phase starts only when its decisions are Decided.
+
+```mermaid
+flowchart LR
+    A["Phase A<br/>Decisions and spikes"] --> B["Phase B<br/>Core, config, notify"] --> C["Phase C<br/>Runner, bridge, events"] --> D["Phase D<br/>Setup and login"] --> E["Phase E<br/>Installer"] --> F["Phase F<br/>Operator MCP"] --> G["Phase G<br/>Parity and release"] --> R
+    subgraph R["Cycle"]
+        direction LR
+        Fe["Feature"] --> M["Maintenance"] --> Fe
+    end
+```
+
+**Task format:** `- [ ] <task> (<codes>). Done when: <check>`
+- Codes are the decisions the task depends on.
+- The check is something the agent can run or observe: a command, a test, a visible behavior.
+- A task fits one session and one reviewable diff. If it doesn't, split it.
+- Every phase ends with an `ARCHITECTURE.md` update task. The phase isn't complete until it is ticked.
+- Tasks run top to bottom. `[P]` after the checkbox marks a task that can run in parallel with its neighbors because it touches different files.
+
+## Phase A: Decisions and spikes
+
+**Goal:** settle what blocks Phase B.
+**Exit:** every A row in `DECISIONS.md` is Decided.
+
+- [x] Triage A1–A16 with the user (A1–A16). Done when: no A row is Question or TBD among A1–A16.
+- [x] Triage A17–A24 with the user (A17–A24). Done when: A17–A24 are Decided.
+- [x] Triage A25 and A26 (A25, A26). Done when: both are Decided.
+- [x] Triage A27 (A27). Done when: A27 is Inspect or Decided.
+- [x] Settle A28 after the A27 spike (A28). Done when: A28 is Decided.
+- [x] Spike: minimal Go channel server delivering one Telegram message into a Claude Code session and replying (A5). Done when: the finding (works / doesn't, with the Claude Code version and evidence) and the options are recorded in the A5 row for the user to decide.
+- [x] ~~Spike: tmux versus a Go-owned PTY (A7).~~ Not needed: A7 Decided as no terminal (A5).
+- [x] Triage A29–A33 (A29–A33). Done when: A29–A33 are Decided.
+- [x] Spike: Claude Code on the test VM with OpenRouter (A17, A27). Done when: one task with tool use completes, and the findings and options are recorded in the A27 row for the user to decide.
+- [ ] [P] Record stream-json event logs on the test VM (normal answer, tool use, bad key, long answer) as test fixtures (A5, A22). Done when: the logs exist in `testdata/` with no hostnames, IDs, tokens or keys in them.
+- [ ] Create the standalone repository and move these docs into it (A2, A14, A20). Done when: `git log` in the new repository shows the docs commit, and nothing of the project is left in the old location.
+- [x] Prepare the test VM: base packages, Claude Code, the new test bot and OpenRouter access (A13, A17, A18). Done when: the agent answers one prompt through OpenRouter on the test VM and the test bot answers `getMe`.
+- [x] Update `ARCHITECTURE.md` to match the decisions (A codes). Done when: no *(proposed)* mark remains for a Decided row.
+
+## Phase B: Core binary, config and notify
+
+**Goal:** one `tegoya` binary that builds, reads its config and state, and can message the owner.
+**Exit:** `tegoya notify "test"` delivers a message to the test bot's owner from the test VM.
+**Out of scope:** session handling, login.
+
+- [ ] `LICENSE` (MIT) and `README.md` with the root-access warning at the top (B2, B4). Done when: both files exist, and the warning says that the agent has full root access, that the risk is entirely the operator's, and that nobody, the author included, guarantees safety or security.
+- [ ] `.env.example` with every setting, commented, no real values (B3). Done when: every setting the code reads appears in it, checked by a test.
+- [ ] CI: GitHub Actions running build, vet, test, `gofmt` check and a secret scan (B6). Done when: the workflow passes on a push.
+- [ ] Module, layout, build and test commands; fill in `AGENTS.md` Commands (A2, A10, A11, B1). Done when: `go build ./...`, `go vet ./...` and `go test ./...` pass, and a static `linux/amd64` binary is built.
+- [ ] Config and state paths (A8, B3, B5). Done when: unit tests cover reading the settings file and the state directory from a temp root.
+- [ ] Telegram client: `sendMessage`, `getUpdates` with timeout and retry (A10). Done when: tests against a fake Bot API server pass.
+- [ ] `notify` subcommand with per-topic rate limits (A9). Done when: test shows a second alert within the gap is suppressed, and the test VM delivers one message.
+- [ ] Update `ARCHITECTURE.md` to match what was built (B codes). Done when: sections C, E, F and J match the code, and B codes are cited.
+
+## Phase C: Agent runner, bridge and events
+
+**Goal:** the owner chats with the agent through Telegram, and it stays up without anyone at a terminal.
+**Exit:** on the test VM with OpenRouter, the owner sends a message and gets the agent's answer, a killed agent comes back, and a bad key or limit error reaches the owner as a message.
+
+- [ ] Event reader: parse stream-json lines, skip non-JSON lines, typed events (A5). Done when: tests on the Phase A event logs pass.
+- [ ] Agent runner: start Claude Code headless with the provider settings, write messages, restart on exit with a fresh conversation, `/new` (A5, A7, A17, A31). Done when: killing Claude Code on the test VM brings it back with a fresh conversation, and `/new` starts one too.
+- [ ] Telegram bridge: owner check, typing indicator, message in, answer out, long-message splitting, queue for messages sent during a turn (A4, A21, A30). Done when: tests against a fake Bot API pass, and on the test VM a message gets an answer.
+- [ ] MCP tools for Claude Code: react, send files (A5, A10, A21). Done when: on the test VM the agent reacts to a message and sends a file when asked.
+- [ ] Error and limit handling: auth failure, 402, 429 with `Retry-After`, 503, Claude usage limit; "paused until" notes and catch-up (A19). Done when: tests replay each error from recorded events and assert the owner messages and the pause.
+- [ ] Health loop: restart a dead agent, swap warning (A6). Done when: tests cover each trigger; on the test VM killing the agent gives one restart and one alert.
+- [ ] Claude token lifetime warning, Claude provider only (A6, A29, A33). Done when: tests with a fake token cover "far from the end", "close to the end" and "ended".
+- [ ] Update `ARCHITECTURE.md` to match what was built (C codes). Done when: sections C and D match the code, and C codes are cited.
+
+## Phase D: Setup and login
+
+**Goal:** a new owner can claim the bot and set up a provider from Telegram alone.
+**Exit:** on the test VM, arm → `/login <key>` → OpenRouter key sent as a message → agent ready, end to end. The Claude path is tested against fakes only while A29 is on hold.
+
+- [ ] `arm` subcommand (A8). Done when: the stored hash matches the key and the key itself is never written.
+- [ ] Owner claim with constant-time compare and rate limit (A8). Done when: tests cover right key, wrong key, rate limit and the one-time deletion.
+- [ ] Provider key from a message: store 0600, delete the message, confirm without showing the key (A18, A24). Done when: tests cover a valid key, an invalid key (checked against the provider) and the deletion, and the exit check passes with OpenRouter.
+- [ ] Claude provider setup with `claude setup-token`: link, code relay, token stored 0600 (A29, A33). Done when: tests against a fake `claude` binary cover the link, a good code, a wrong code and the stored token; the real end-to-end run waits for A29.
+- [ ] Re-login and key change (A6, A18). Done when: `/login` from the owner, a missing login and a rejected key each start the flow, and the agent returns afterwards.
+- [ ] Update `ARCHITECTURE.md` to match what was built (D codes). Done when: the login flows in section D match the code.
+
+## Phase E: Installer
+
+**Goal:** one command prepares a fresh Debian 13 VPS.
+**Exit:** a freshly reinstalled test VM reaches the Phase D exit with only `tegoya install` and `tegoya arm`.
+
+- [ ] `install` subcommand: root-access warning with explicit confirmation, packages, swap, firewall, Claude Code, workspace, the systemd unit (A6, A7, A11, A17, B4). Done when: running it twice changes nothing the second time.
+- [ ] Update `ARCHITECTURE.md` to match what was built (E codes). Done when: sections C and I match the installer.
+
+## Phase F: Operator MCP server
+
+**Goal:** the operator's tools work against the Go-installed VPS.
+**Exit:** every operator MCP tool listed in section D works against the test VM.
+
+- [ ] Go operator MCP server: the old shell, file and status tools, plus the agent view per A32 (A10, A12, A32). Done when: a scripted MCP client run calls each tool successfully against the test VM, and the repo holds no key.
+- [ ] Update `ARCHITECTURE.md` to match what was built (F codes). Done when: section F matches the tool list.
+
+## Phase G: Parity test and release
+
+**Goal:** proof that the Go build does everything the old package did, plus the providers from A3.
+**Exit:** the parity checklist passes on the test VM and a release is tagged.
+**Out of scope:** changing or migrating live client installs (A15).
+
+- [ ] Parity checklist: every flow in section D, run on the test VM (A1, A16). Done when: each item has a recorded pass.
+- [ ] Provider checklist: the agent completes a task with OpenRouter and with an OpenAI-format API (A3, A17). Done when: each has a recorded pass.
+- [ ] Release: tagged version with `amd64` and `arm64` binaries and an install guide (A11). Done when: a fresh test VM installs from the release artifacts alone.
+- [ ] Update `ARCHITECTURE.md` to describe the system as built (G codes). Done when: the *Status: draft* note is gone and every section matches the code.
+
+## Cycle: feature and maintenance
+
+No end state. Once the planned phases are done, work repeats this loop. Each turn is a small phase of its own: new decisions first, then tasks.
+
+**Feature turn**
+1. Add the idea as a Question row in `DECISIONS.md`. Triage it to TBD, Inspect or Decided.
+2. Add tasks here under a new lettered phase, in the usual task format. Before building, the agent writes every unspecified point in those tasks as a Question row and asks them all at once. Build only when every row in the phase is Decided.
+3. Build, verify, and tick each task only when its check passes.
+4. End the phase by updating `ARCHITECTURE.md` to match what was built.
+
+**Maintenance turn** (monthly, and after every Claude Code update that changes its stream-json output)
+- [ ] Dependencies and Go version reviewed (A10). Done when: `go.mod` updated where needed and tests pass.
+- [ ] Event logs re-recorded against the current Claude Code (A5). Done when: the event tests pass on the new logs.
+- [ ] Docs match reality. Done when: no Decided row contradicts the code or `ARCHITECTURE.md`.
+- [ ] Stale rows closed or reopened. Done when: no TBD or Inspect row older than one cycle.
