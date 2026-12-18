@@ -45,7 +45,7 @@ flowchart LR
 
 - [x] `LICENSE` (MIT) and `README.md` with the root-access warning at the top (B2, B4). Done when: both files exist, and the warning says that the agent has full root access, that the risk is entirely the operator's, and that nobody, the author included, guarantees safety or security.
 - [x] `.env.example` with every setting, commented, no real values (B3). Done when: every setting the code reads appears in it, checked by a test.
-- [ ] CI: GitHub Actions running build, vet, test, `gofmt` check and a secret scan (B6). Done when: the workflow passes on a push.
+- [x] CI: GitHub Actions running build, vet, test, `gofmt` check and a secret scan (B6). Done when: the workflow passes on a push.
 - [x] Module, layout, build and test commands; fill in `AGENTS.md` Commands (A2, A10, A11, B1). Done when: `go build ./...`, `go vet ./...` and `go test ./...` pass, and a static `linux/amd64` binary is built.
 - [x] Config and state paths (A8, B3, B5). Done when: unit tests cover reading the settings file and the state directory from a temp root.
 - [x] Telegram client: `sendMessage`, `getUpdates` with timeout and retry (A10). Done when: tests against a fake Bot API server pass.
