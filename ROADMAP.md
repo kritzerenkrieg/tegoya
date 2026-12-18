@@ -32,7 +32,7 @@ flowchart LR
 - [x] ~~Spike: tmux versus a Go-owned PTY (A7).~~ Not needed: A7 Decided as no terminal (A5).
 - [x] Triage A29–A33 (A29–A33). Done when: A29–A33 are Decided.
 - [x] Spike: Claude Code on the test VM with OpenRouter (A17, A27). Done when: one task with tool use completes, and the findings and options are recorded in the A27 row for the user to decide.
-- [ ] [P] Record stream-json event logs on the test VM (normal answer, tool use, bad key, long answer) as test fixtures (A5, A22). Done when: the logs exist in `testdata/` with no hostnames, IDs, tokens or keys in them.
+- [x] [P] Record stream-json event logs on the test VM (normal answer, tool use, bad key, long answer, `/clear`) as test fixtures (A5, A22). Done when: the logs exist in `testdata/` with no hostnames, IDs, tokens or keys in them.
 - [x] Create the standalone repository and move these docs into it (A2, A14, A20). Done when: `git log` in the new repository shows the docs commit, and nothing of the project is left in the old location.
 - [x] Prepare the test VM: base packages, Claude Code, the new test bot and OpenRouter access (A13, A17, A18). Done when: the agent answers one prompt through OpenRouter on the test VM and the test bot answers `getMe`.
 - [x] Update `ARCHITECTURE.md` to match the decisions (A codes). Done when: no *(proposed)* mark remains for a Decided row.
@@ -40,7 +40,7 @@ flowchart LR
 ## Phase B: Core binary, config and notify
 
 **Goal:** one `tegoya` binary that builds, reads its config and state, and can message the owner.
-**Exit:** `tegoya notify "test"` delivers a message to the test bot's owner from the test VM.
+**Exit:** `tegoya notify "test"` delivers a message to the test bot's owner from the test VM. **Met 2026-12-18:** the owner confirmed both messages arrived and the rate-limited one did not.
 **Out of scope:** session handling, login.
 
 - [x] `LICENSE` (MIT) and `README.md` with the root-access warning at the top (B2, B4). Done when: both files exist, and the warning says that the agent has full root access, that the risk is entirely the operator's, and that nobody, the author included, guarantees safety or security.
@@ -57,7 +57,8 @@ flowchart LR
 **Goal:** the owner chats with the agent through Telegram, and it stays up without anyone at a terminal.
 **Exit:** on the test VM with OpenRouter, the owner sends a message and gets the agent's answer, a killed agent comes back, and a bad key or limit error reaches the owner as a message.
 
-- [ ] Event reader: parse stream-json lines, skip non-JSON lines, typed events (A5). Done when: tests on the Phase A event logs pass.
+- [ ] Triage C1–C6 (C1–C6). Done when: C1–C6 are Decided.
+- [ ] Event reader: parse stream-json lines, skip non-JSON lines, typed events (A5). Done when: tests on `testdata/streamjson/` pass.
 - [ ] Agent runner: start Claude Code headless with the provider settings, write messages, restart on exit with a fresh conversation, `/new` (A5, A7, A17, A31). Done when: killing Claude Code on the test VM brings it back with a fresh conversation, and `/new` starts one too.
 - [ ] Telegram bridge: owner check, typing indicator, message in, answer out, long-message splitting, queue for messages sent during a turn (A4, A21, A30). Done when: tests against a fake Bot API pass, and on the test VM a message gets an answer.
 - [ ] MCP tools for Claude Code: react, send files (A5, A10, A21). Done when: on the test VM the agent reacts to a message and sends a file when asked.
